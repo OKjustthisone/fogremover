@@ -109,6 +109,13 @@ export interface ExportSegmentInput {
   arrive_day_offset: number;
 }
 
+export interface ExportTrackInput {
+  name: string;
+  date?: string;
+  default_speed_kmh?: number;
+  segments: ExportSegmentInput[];
+}
+
 export interface ExportRequest {
   name: string;
   format: ExportFormat;
@@ -116,7 +123,8 @@ export interface ExportRequest {
   max_gap_meters: number;
   include_timestamps: boolean;
   default_speed_kmh: number;
-  segments: ExportSegmentInput[];
+  segments?: ExportSegmentInput[];
+  tracks?: ExportTrackInput[];
 }
 
 export interface ExportChecks {
@@ -133,6 +141,7 @@ export interface ExportPreviewResponse {
   max_gap_meters: number;
   estimated_bytes: number;
   duration_minutes: number;
+  track_count?: number;
   checks: ExportChecks;
 }
 
@@ -140,6 +149,49 @@ export interface RouteSnapshot {
   stops: StopInfo[];
   segments: SegmentState[];
 }
+
+export interface TripLeg {
+  id: string;
+  title: string;
+  trainCode: string;
+  trainNo: string | null;
+  date: string;
+  matchedDate: string | null;
+  color: string;
+  visible: boolean;
+  profilePreference: ProfilePreference;
+  trainSuggestedProfile: RouteProfile;
+  stops: StopInfo[];
+  segments: SegmentState[];
+  boardingIndex: number;
+  alightingIndex: number;
+  candidates: TrainCandidate[];
+  noticeMessage: string | null;
+  initialSnapshot: RouteSnapshot | null;
+}
+
+export interface BatchItemState {
+  id: string;
+  rawLine: string;
+  trainCode: string;
+  origin: string;
+  dest: string;
+  date: string;
+  status: 'pending' | 'loading' | 'done' | 'error';
+  message?: string;
+  legId?: string;
+}
+
+export const LEG_COLORS: readonly string[] = [
+  '#22d3ee',
+  '#34d399',
+  '#fbbf24',
+  '#f472b6',
+  '#a78bfa',
+  '#fb923c',
+  '#38bdf8',
+  '#4ade80',
+];
 
 export const PROFILE_LABELS: Record<RouteProfile, string> = {
   all_tracks_1435: '智能标准轨（推荐，高铁/动车）',

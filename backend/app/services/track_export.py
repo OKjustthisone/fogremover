@@ -12,10 +12,22 @@ from app.models import (
     ExportChecks,
     ExportPreviewResponse,
     ExportRequest,
+    ExportSegmentInput,
+    ExportTrackInput,
 )
 
 EARTH_RADIUS_M = 6371008.8
 CST = dt.timezone(dt.timedelta(hours=8))
+
+# KML ABGR color palette rotating across tracks in a multi-track export
+KML_COLORS = (
+    "ffeed322",  # cyan (#22d3ee)
+    "ff99d334",  # emerald (#34d399)
+    "ff24bffb",  # amber (#fbbf24)
+    "ffb672f4",  # pink (#f472b6)
+    "fffa8ba7",  # violet (#a78bfa)
+    "ff3c92fb",  # orange (#fb923c)
+)
 
 
 @dataclass(frozen=True)
@@ -23,6 +35,12 @@ class TrackPoint:
     lat: float
     lon: float
     time_utc: dt.datetime
+
+
+@dataclass(frozen=True)
+class BuiltTrack:
+    name: str
+    points: list[TrackPoint]
 
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -61,7 +79,6 @@ def interpolate_geodesic(p1: Coord, p2: Coord, fraction: float) -> Coord:
     dot = max(-1.0, min(1.0, x1 * x2 + y1 * y2 + z1 * z2))
     omega = math.acos(dot)
     if omega < 1e-9:
-        # Very short arc: linear interpolation avoids division by ~0
         return (
             p1[0] + (p2[0] - p1[0]) * fraction,
             p1[1] + (p2[1] - p1[1]) * fraction,
@@ -112,15 +129,23 @@ def _is_valid_wgs84(lat: float, lon: float) -> bool:
     return math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
 
 
-def build_interpolated_track(req: ExportRequest) -> tuple[list[TrackPoint], ExportPreviewResponse]:
-    max_gap_limit = float(max(50, min(1800, req.max_gap_meters)))
+def _parse_date(date_str: Optional[str], fallback: dt.date) -> dt.date:
+    if not date_str:
+        return fallback
     try:
-        base_date = dt.date.fromisoformat(req.date.strip()[:10])
+        return dt.date.fromisoformat(date_str.strip()[:10])
     except Exception:
-        base_date = dt.date.today()
+        return fallback
 
-    speed_mps = max(1.0, (req.default_speed_kmh * 1000.0) / 3600.0)
 
+def _interpolate_one_track(
+    name: str,
+    segments: list[ExportSegmentInput],
+    base_date: dt.date,
+    max_gap_limit: float,
+    default_speed_kmh: float,
+) -> tuple[BuiltTrack, int, bool]:
+    speed_mps = max(1.0, (default_speed_kmh * 1000.0) / 3600.0)
     default_start_utc = dt.datetime(
         base_date.year, base_date.month, base_date.day, 8, 0, 0, tzinfo=CST
     ).astimezone(dt.timezone.utc)
@@ -130,13 +155,12 @@ def build_interpolated_track(req: ExportRequest) -> tuple[list[TrackPoint], Expo
     track_points: list[TrackPoint] = []
     all_wgs84_valid = True
 
-    for seg in req.segments:
+    for seg in segments:
         raw_coords = seg.coordinates
         if len(raw_coords) < 2:
             continue
         raw_point_count += len(raw_coords)
 
-        # Interpolate segment points so no consecutive edge exceeds max_gap_limit
         dense_coords: list[Coord] = [(float(raw_coords[0][0]), float(raw_coords[0][1]))]
         cum_dist: list[float] = [0.0]
 
@@ -157,7 +181,6 @@ def build_interpolated_track(req: ExportRequest) -> tuple[list[TrackPoint], Expo
 
         seg_total_dist = cum_dist[-1]
 
-        # Determine start and end timestamps (UTC)
         sched_start = _parse_cst_datetime(base_date, seg.start_time, seg.start_day_offset)
         sched_end = _parse_cst_datetime(base_date, seg.arrive_time, seg.arrive_day_offset)
 
@@ -182,10 +205,13 @@ def build_interpolated_track(req: ExportRequest) -> tuple[list[TrackPoint], Expo
         for idx, (lat, lon) in enumerate(dense_coords):
             if not _is_valid_wgs84(lat, lon):
                 all_wgs84_valid = False
-            frac = (cum_dist[idx] / seg_total_dist) if seg_total_dist > 0 else (idx / max(1, len(dense_coords) - 1))
+            frac = (
+                (cum_dist[idx] / seg_total_dist)
+                if seg_total_dist > 0
+                else (idx / max(1, len(dense_coords) - 1))
+            )
             t = seg_start + dt.timedelta(seconds=seg_duration_s * frac)
 
-            # Deduplicate exact consecutive duplicate coordinates (e.g. segment boundaries)
             if track_points:
                 prev = track_points[-1]
                 if haversine_m(prev.lat, prev.lon, lat, lon) < 0.05:
@@ -198,114 +224,194 @@ def build_interpolated_track(req: ExportRequest) -> tuple[list[TrackPoint], Expo
         if track_points:
             cursor_time = track_points[-1].time_utc
 
-    # Verify actual output invariants
-    total_dist_m = 0.0
-    actual_max_gap_m = 0.0
-    monotonic = True
-    for i in range(1, len(track_points)):
-        p_prev = track_points[i - 1]
-        p_curr = track_points[i]
-        d = haversine_m(p_prev.lat, p_prev.lon, p_curr.lat, p_curr.lon)
-        total_dist_m += d
-        if d > actual_max_gap_m:
-            actual_max_gap_m = d
-        if p_curr.time_utc < p_prev.time_utc:
-            monotonic = False
+    return BuiltTrack(name=name, points=track_points), raw_point_count, all_wgs84_valid
 
-    duration_minutes = 0.0
-    if len(track_points) >= 2:
-        duration_minutes = (track_points[-1].time_utc - track_points[0].time_utc).total_seconds() / 60.0
 
-    # Render once to get accurate estimated_bytes
-    if req.format == "gpx":
-        rendered = render_gpx(req.name, track_points, req.include_timestamps)
+def build_interpolated_tracks(req: ExportRequest) -> tuple[list[BuiltTrack], ExportPreviewResponse]:
+    max_gap_limit = float(max(50, min(1800, req.max_gap_meters)))
+    fallback_date = _parse_date(req.date, dt.date.today())
+
+    track_inputs: list[ExportTrackInput]
+    if req.tracks and len(req.tracks) > 0:
+        track_inputs = req.tracks
     else:
-        rendered = render_kml(req.name, track_points)
+        track_inputs = [
+            ExportTrackInput(
+                name=req.name,
+                date=req.date,
+                default_speed_kmh=req.default_speed_kmh,
+                segments=req.segments,
+            )
+        ]
+
+    built_tracks: list[BuiltTrack] = []
+    total_raw_points = 0
+    all_wgs84_valid = True
+
+    for t_in in track_inputs:
+        t_date = _parse_date(t_in.date, fallback_date)
+        t_speed = t_in.default_speed_kmh if t_in.default_speed_kmh is not None else req.default_speed_kmh
+        built, raw_cnt, valid = _interpolate_one_track(
+            name=t_in.name.strip() or req.name,
+            segments=t_in.segments,
+            base_date=t_date,
+            max_gap_limit=max_gap_limit,
+            default_speed_kmh=t_speed,
+        )
+        total_raw_points += raw_cnt
+        if not valid:
+            all_wgs84_valid = False
+        if len(built.points) >= 2:
+            built_tracks.append(built)
+
+    # Verify invariants independently inside each track (never bridge gaps between separate tracks!)
+    total_dist_m = 0.0
+    total_points = 0
+    actual_max_gap_m = 0.0
+    total_duration_s = 0.0
+    monotonic = True
+    all_continuous = len(built_tracks) > 0
+
+    for bt in built_tracks:
+        pts = bt.points
+        total_points += len(pts)
+        if len(pts) < 2:
+            all_continuous = False
+            continue
+        total_duration_s += max(0.0, (pts[-1].time_utc - pts[0].time_utc).total_seconds())
+        for i in range(1, len(pts)):
+            p_prev = pts[i - 1]
+            p_curr = pts[i]
+            d = haversine_m(p_prev.lat, p_prev.lon, p_curr.lat, p_curr.lon)
+            total_dist_m += d
+            if d > actual_max_gap_m:
+                actual_max_gap_m = d
+            if p_curr.time_utc < p_prev.time_utc:
+                monotonic = False
+
+    if req.format == "gpx":
+        rendered = render_gpx_multi(req.name, built_tracks, req.include_timestamps)
+    else:
+        rendered = render_kml_multi(req.name, built_tracks)
 
     checks = ExportChecks(
-        wgs84_valid=all_wgs84_valid and len(track_points) >= 2,
+        wgs84_valid=all_wgs84_valid and total_points >= 2,
         gap_under_2km=actual_max_gap_m < 2000.0,
-        continuous_track=len(track_points) >= 2,
+        continuous_track=all_continuous,
         timestamps_monotonic=monotonic,
     )
 
     preview = ExportPreviewResponse(
         total_distance_km=round(total_dist_m / 1000.0, 2),
-        raw_points=raw_point_count,
-        interpolated_points=len(track_points),
+        raw_points=total_raw_points,
+        interpolated_points=total_points,
         max_gap_meters=round(actual_max_gap_m, 1),
         estimated_bytes=len(rendered.encode("utf-8")),
-        duration_minutes=round(duration_minutes, 1),
+        duration_minutes=round(total_duration_s / 60.0, 1),
+        track_count=len(built_tracks),
         checks=checks,
     )
-    return track_points, preview
+    return built_tracks, preview
+
+
+def build_interpolated_track(req: ExportRequest) -> tuple[list[TrackPoint], ExportPreviewResponse]:
+    tracks, preview = build_interpolated_tracks(req)
+    points = tracks[0].points if tracks else []
+    return points, preview
 
 
 def _format_utc(t: dt.datetime) -> str:
     return t.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def render_gpx(name: str, points: list[TrackPoint], include_timestamps: bool = True) -> str:
-    safe_name = escape(name.strip() or "FogRemover Train Route")
+def render_gpx_multi(
+    doc_name: str,
+    tracks: list[BuiltTrack],
+    include_timestamps: bool = True,
+) -> str:
+    safe_doc_name = escape(doc_name.strip() or "FogRemover Train Route")
+    first_time = next((t.points[0].time_utc for t in tracks if t.points), None)
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<gpx version="1.1" creator="FogRemover" xmlns="http://www.topografix.com/GPX/1/1">',
         "  <metadata>",
-        f"    <name>{safe_name}</name>",
+        f"    <name>{safe_doc_name}</name>",
     ]
-    if include_timestamps and points:
-        lines.append(f"    <time>{_format_utc(points[0].time_utc)}</time>")
+    if include_timestamps and first_time is not None:
+        lines.append(f"    <time>{_format_utc(first_time)}</time>")
+    lines.append("  </metadata>")
+
+    for trk in tracks:
+        safe_trk_name = escape(trk.name.strip() or safe_doc_name)
+        lines.extend([
+            "  <trk>",
+            f"    <name>{safe_trk_name}</name>",
+            "    <type>train</type>",
+            "    <trkseg>",
+        ])
+        for pt in trk.points:
+            if include_timestamps:
+                lines.append(
+                    f'      <trkpt lat="{pt.lat:.6f}" lon="{pt.lon:.6f}"><time>{_format_utc(pt.time_utc)}</time></trkpt>'
+                )
+            else:
+                lines.append(f'      <trkpt lat="{pt.lat:.6f}" lon="{pt.lon:.6f}"/>')
+        lines.extend([
+            "    </trkseg>",
+            "  </trk>",
+        ])
+
+    lines.extend(["</gpx>", ""])
+    return "\n".join(lines)
+
+
+def render_gpx(name: str, points: list[TrackPoint], include_timestamps: bool = True) -> str:
+    return render_gpx_multi(name, [BuiltTrack(name=name, points=points)], include_timestamps)
+
+
+def render_kml_multi(doc_name: str, tracks: list[BuiltTrack]) -> str:
+    safe_doc_name = escape(doc_name.strip() or "FogRemover Train Route")
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<kml xmlns="http://www.opengis.net/kml/2.2">',
+        "  <Document>",
+        f"    <name>{safe_doc_name}</name>",
+    ]
+    for idx, color in enumerate(KML_COLORS):
+        lines.extend([
+            f'    <Style id="fogRoute{idx}">',
+            "      <LineStyle>",
+            f"        <color>{color}</color>",
+            "        <width>4</width>",
+            "      </LineStyle>",
+            "    </Style>",
+        ])
+
+    for idx, trk in enumerate(tracks):
+        safe_trk_name = escape(trk.name.strip() or safe_doc_name)
+        style_id = f"fogRoute{idx % len(KML_COLORS)}"
+        coord_text = " ".join(f"{pt.lon:.6f},{pt.lat:.6f},0" for pt in trk.points)
+        lines.extend([
+            "    <Placemark>",
+            f"      <name>{safe_trk_name}</name>",
+            f"      <styleUrl>#{style_id}</styleUrl>",
+            "      <LineString>",
+            "        <tessellate>1</tessellate>",
+            f"        <coordinates>{coord_text}</coordinates>",
+            "      </LineString>",
+            "    </Placemark>",
+        ])
+
     lines.extend([
-        "  </metadata>",
-        "  <trk>",
-        f"    <name>{safe_name}</name>",
-        "    <type>train</type>",
-        "    <trkseg>",
-    ])
-    for pt in points:
-        if include_timestamps:
-            lines.append(
-                f'      <trkpt lat="{pt.lat:.6f}" lon="{pt.lon:.6f}"><time>{_format_utc(pt.time_utc)}</time></trkpt>'
-            )
-        else:
-            lines.append(f'      <trkpt lat="{pt.lat:.6f}" lon="{pt.lon:.6f}"/>')
-    lines.extend([
-        "    </trkseg>",
-        "  </trk>",
-        "</gpx>",
+        "  </Document>",
+        "</kml>",
         "",
     ])
     return "\n".join(lines)
 
 
 def render_kml(name: str, points: list[TrackPoint]) -> str:
-    safe_name = escape(name.strip() or "FogRemover Train Route")
-    # KML uses lon,lat,alt ordering
-    coord_text = " ".join(f"{pt.lon:.6f},{pt.lat:.6f},0" for pt in points)
-    lines = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<kml xmlns="http://www.opengis.net/kml/2.2">',
-        "  <Document>",
-        f"    <name>{safe_name}</name>",
-        "    <Style id=\"fogRoute\">",
-        "      <LineStyle>",
-        "        <color>ffeed322</color>",
-        "        <width>4</width>",
-        "      </LineStyle>",
-        "    </Style>",
-        "    <Placemark>",
-        f"      <name>{safe_name}</name>",
-        "      <styleUrl>#fogRoute</styleUrl>",
-        "      <LineString>",
-        "        <tessellate>1</tessellate>",
-        f"        <coordinates>{coord_text}</coordinates>",
-        "      </LineString>",
-        "    </Placemark>",
-        "  </Document>",
-        "</kml>",
-        "",
-    ]
-    return "\n".join(lines)
+    return render_kml_multi(name, [BuiltTrack(name=name, points=points)])
 
 
 def build_content_disposition(utf8_name: str, ext: str) -> str:

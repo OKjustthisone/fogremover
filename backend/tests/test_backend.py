@@ -16,7 +16,7 @@ if str(BACKEND_DIR) not in sys.path:
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.models import ExportRequest, ExportSegmentInput, TrainRouteStopInput
+from app.models import ExportRequest, ExportSegmentInput, ExportTrackInput, TrainRouteStopInput
 from app.services.rail_router import (
     RailRouterService,
     detect_hairpins,
@@ -117,6 +117,80 @@ class TrackExportTests(unittest.TestCase):
         self.assertIn("filename*=UTF-8''", header)
         encoded = header.split("filename*=UTF-8''", 1)[1]
         self.assertEqual(unquote(encoded), "G1 北京南-上海虹桥 2026-12-19.gpx")
+
+    def test_multi_track_gpx_and_kml_export(self):
+        payload = {
+            "name": "铁路总图_2趟_2026-12-19",
+            "format": "gpx",
+            "date": "2026-12-19",
+            "max_gap_meters": 300,
+            "include_timestamps": True,
+            "tracks": [
+                {
+                    "name": "G1 北京南-沧州西",
+                    "date": "2026-12-19",
+                    "segments": [
+                        {
+                            "name": "北京南-沧州西",
+                            "coordinates": [[39.863483, 116.372399], [38.306279, 116.761963]],
+                            "start_time": "06:30",
+                            "start_day_offset": 0,
+                            "arrive_time": "07:18",
+                            "arrive_day_offset": 0,
+                        }
+                    ],
+                },
+                {
+                    "name": "G1317 芜湖-苏州南",
+                    "date": "2024-05-01",
+                    "segments": [
+                        {
+                            "name": "芜湖-苏州南",
+                            "coordinates": [[31.349784, 118.386002], [31.065556, 120.794940]],
+                            "start_time": "18:08",
+                            "start_day_offset": 0,
+                            "arrive_time": "19:27",
+                            "arrive_day_offset": 0,
+                        }
+                    ],
+                },
+            ],
+        }
+
+        with TestClient(app) as client:
+            rp = client.post("/api/export/preview", json=payload)
+            self.assertEqual(rp.status_code, 200)
+            prev = rp.json()
+            self.assertEqual(prev["track_count"], 2)
+            self.assertLessEqual(prev["max_gap_meters"], 300.5)
+            self.assertTrue(prev["checks"]["gap_under_2km"])
+            self.assertTrue(prev["checks"]["continuous_track"])
+            self.assertTrue(prev["checks"]["timestamps_monotonic"])
+
+            rg = client.post("/api/export", json=payload)
+            self.assertEqual(rg.status_code, 200)
+            self.assertEqual(rg.headers.get("X-FogRemover-Tracks"), "2")
+            groot = ET.fromstring(rg.content)
+            trks = groot.findall("{http://www.topografix.com/GPX/1/1}trk")
+            self.assertEqual(len(trks), 2)
+            for trk in trks:
+                pts = trk.findall(".//{http://www.topografix.com/GPX/1/1}trkpt")
+                self.assertGreater(len(pts), 100)
+                for i in range(1, len(pts)):
+                    d = haversine_m(
+                        float(pts[i - 1].attrib["lat"]),
+                        float(pts[i - 1].attrib["lon"]),
+                        float(pts[i].attrib["lat"]),
+                        float(pts[i].attrib["lon"]),
+                    )
+                    self.assertLessEqual(d, 300.5)
+
+            rk = client.post("/api/export", json={**payload, "format": "kml"})
+            self.assertEqual(rk.status_code, 200)
+            self.assertEqual(rk.headers.get("X-FogRemover-Tracks"), "2")
+            kroot = ET.fromstring(rk.content)
+            placemarks = kroot.findall(".//{http://www.opengis.net/kml/2.2}Placemark")
+            self.assertEqual(len(placemarks), 2)
 
 
 class ApiTests(unittest.TestCase):

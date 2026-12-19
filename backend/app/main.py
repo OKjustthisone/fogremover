@@ -25,9 +25,9 @@ from app.services.rail_router import RailRouterService
 from app.services.stations import StationStore
 from app.services.track_export import (
     build_content_disposition,
-    build_interpolated_track,
-    render_gpx,
-    render_kml,
+    build_interpolated_tracks,
+    render_gpx_multi,
+    render_kml_multi,
 )
 from app.services.train_12306 import Train12306Service
 
@@ -154,22 +154,22 @@ async def route_train(req: TrainRouteRequest):
 
 @app.post("/api/export/preview", response_model=ExportPreviewResponse)
 async def export_preview(req: ExportRequest):
-    _, preview = build_interpolated_track(req)
+    _, preview = build_interpolated_tracks(req)
     return preview
 
 
 @app.post("/api/export")
 async def export_track(req: ExportRequest):
-    points, preview = build_interpolated_track(req)
-    if len(points) < 2:
+    tracks, preview = build_interpolated_tracks(req)
+    if not tracks or sum(len(t.points) for t in tracks) < 2:
         raise HTTPException(status_code=400, detail="至少需要 2 个有效坐标点才能导出轨迹。")
 
     if req.format == "gpx":
-        content = render_gpx(req.name, points, include_timestamps=req.include_timestamps)
+        content = render_gpx_multi(req.name, tracks, include_timestamps=req.include_timestamps)
         media_type = "application/gpx+xml; charset=utf-8"
         ext = "gpx"
     else:
-        content = render_kml(req.name, points)
+        content = render_kml_multi(req.name, tracks)
         media_type = "application/vnd.google-earth.kml+xml; charset=utf-8"
         ext = "kml"
 
@@ -178,6 +178,7 @@ async def export_track(req: ExportRequest):
         "X-FogRemover-Points": str(preview.interpolated_points),
         "X-FogRemover-Distance-Km": str(preview.total_distance_km),
         "X-FogRemover-Max-Gap-M": str(preview.max_gap_meters),
+        "X-FogRemover-Tracks": str(preview.track_count),
     }
     return Response(content=content.encode("utf-8"), media_type=media_type, headers=headers)
 

@@ -10,6 +10,7 @@ import {
 import { ExportFormat, ExportPreviewResponse } from '../types';
 
 interface ExportPanelProps {
+  visibleLegCount: number;
   trackName: string;
   onTrackNameChange: (name: string) => void;
   format: ExportFormat;
@@ -35,6 +36,7 @@ function formatBytes(bytes: number): string {
 }
 
 export const ExportPanel: React.FC<ExportPanelProps> = ({
+  visibleLegCount,
   trackName,
   onTrackNameChange,
   format,
@@ -63,6 +65,9 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
     preview.checks.continuous_track &&
     preview.checks.timestamps_monotonic;
 
+  const isMulti = visibleLegCount > 1;
+  const isLargeFile = Boolean(preview && preview.estimated_bytes > 15 * 1024 * 1024);
+
   return (
     <section className="panel" aria-labelledby="export-panel-title">
       <div className="panel-heading-row">
@@ -76,11 +81,20 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
         )}
       </div>
 
+      {isMulti && (
+        <p className="merge-pill-banner">
+          合并导出 <strong>{visibleLegCount}</strong> 趟（单文件多轨迹，各车次独立不连线）
+        </p>
+      )}
+
       {preview && (
         <div className="telemetry-grid" aria-label="轨迹统计">
           <div className="telemetry-card">
-            <span className="telemetry-label">总里程</span>
-            <span className="telemetry-val mono">{preview.total_distance_km.toFixed(1)} km</span>
+            <span className="telemetry-label">{isMulti ? '总趟数 / 总里程' : '总里程'}</span>
+            <span className="telemetry-val mono">
+              {isMulti ? `${preview.track_count ?? visibleLegCount} 趟 · ` : ''}
+              {preview.total_distance_km.toFixed(1)} km
+            </span>
           </div>
           <div className="telemetry-card">
             <span className="telemetry-label">插值点数</span>
@@ -99,6 +113,12 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
         </div>
       )}
 
+      {isLargeFile && (
+        <p className="notice-banner" role="status">
+          当前导出文件超过 15 MB，建议将插值间距调大到 <strong>500m</strong> 或 <strong>1000m</strong>（仍远低于 FoW 的 2 km 限制），iOS 导入更流畅。
+        </p>
+      )}
+
       {preview && (
         <ul className="check-list" aria-label="Fog of World 兼容性检查">
           <li className={preview.checks.wgs84_valid ? 'ok' : 'bad'}>
@@ -111,7 +131,11 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
           </li>
           <li className={preview.checks.continuous_track ? 'ok' : 'bad'}>
             {preview.checks.continuous_track ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
-            <span>连续轨迹结构（GPX trkseg / KML LineString）</span>
+            <span>
+              {isMulti
+                ? '独立多轨迹结构（每趟车独立 <trk>，不跨车次连线）'
+                : '连续轨迹结构（GPX trkseg / KML LineString）'}
+            </span>
           </li>
         </ul>
       )}
@@ -192,7 +216,10 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
               checked={includeTimestamps}
               onChange={(e) => onIncludeTimestampsChange(e.target.checked)}
             />
-            <span>包含基于时刻表的单调递增 UTC 时间戳<span className="hint-inline">（FoW 仅清除迷雾不记录日期，时间戳用于轨迹归档）</span></span>
+            <span>
+              包含基于时刻表的单调递增 UTC 时间戳
+              <span className="hint-inline">（FoW 仅清除迷雾不记录日期，时间戳用于轨迹归档）</span>
+            </span>
           </label>
         )}
 
@@ -202,7 +229,13 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
           disabled={exporting || previewLoading}
         >
           {exporting ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
-          <span>{exporting ? '正在生成文件…' : '确认并生成轨迹文件'}</span>
+          <span>
+            {exporting
+              ? '正在生成文件…'
+              : isMulti
+                ? `确认并合并导出 ${visibleLegCount} 趟轨迹`
+                : '确认并生成轨迹文件'}
+          </span>
         </button>
 
         <button
@@ -244,7 +277,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
             <code>iCloud Drive/Fog of World/Import/</code>（或已绑定的 Dropbox 导入目录）。
           </li>
           <li>
-            <strong>执行导入：</strong>打开世界迷雾 → 设置 → 导入 → 选择刚才的文件，等待处理完成后返回地图即可看到沿着真实铁轨消除的迷雾。
+            <strong>一次导入全部车次：</strong>多车次合并文件内包含独立的多个 <code>&lt;trk&gt;</code>，世界迷雾会逐条除雾且不会在车次间拉出直线。
           </li>
           <li>
             <strong>无需改名加 @GCJ02：</strong>本工具全程使用纯 <strong>WGS-84</strong>{' '}

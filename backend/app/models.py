@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Coord = tuple[float, float]  # [lat, lon] WGS-84 everywhere in this API
 
@@ -133,6 +133,13 @@ class ExportSegmentInput(BaseModel):
     arrive_day_offset: int = 0
 
 
+class ExportTrackInput(BaseModel):
+    name: str = "Train Route"
+    date: Optional[str] = None
+    default_speed_kmh: Optional[float] = Field(default=None, ge=10.0, le=1200.0)
+    segments: list[ExportSegmentInput] = Field(..., min_length=1)
+
+
 class ExportRequest(BaseModel):
     name: str = "FogRemover Train Route"
     format: ExportFormat = "gpx"
@@ -140,7 +147,16 @@ class ExportRequest(BaseModel):
     max_gap_meters: int = Field(default=300, ge=50, le=1800)
     include_timestamps: bool = True
     default_speed_kmh: float = Field(default=200.0, ge=10.0, le=1200.0)
-    segments: list[ExportSegmentInput] = Field(..., min_length=1)
+    segments: list[ExportSegmentInput] = Field(default_factory=list)
+    tracks: Optional[list[ExportTrackInput]] = None
+
+    @model_validator(mode="after")
+    def _validate_tracks_or_segments(self) -> "ExportRequest":
+        has_tracks = bool(self.tracks and len(self.tracks) > 0)
+        has_segments = bool(self.segments and len(self.segments) > 0)
+        if not has_tracks and not has_segments:
+            raise ValueError("必须提供 segments 或 tracks（至少 1 条有效轨迹）。")
+        return self
 
 
 class ExportChecks(BaseModel):
@@ -157,4 +173,5 @@ class ExportPreviewResponse(BaseModel):
     max_gap_meters: float
     estimated_bytes: int
     duration_minutes: float
+    track_count: int = 1
     checks: ExportChecks

@@ -11,11 +11,15 @@ import { ExportPanel } from './components/ExportPanel';
 import { MapView } from './components/MapView';
 import { StopListPanel } from './components/StopListPanel';
 import { SearchMode, TrainSearchPanel } from './components/TrainSearchPanel';
+import { TripBasketPanel } from './components/TripBasketPanel';
 import {
+  BatchItemState,
   Coord,
   ExportFormat,
   ExportPreviewResponse,
   ExportRequest,
+  ExportTrackInput,
+  LEG_COLORS,
   PROFILE_LABELS,
   ProfilePreference,
   RouteProfile,
@@ -24,7 +28,11 @@ import {
   StationResult,
   StopInfo,
   TrainCandidate,
+  TripLeg,
 } from './types';
+import { parseBatchLines } from './utils/batchParser';
+
+const STORAGE_KEY = 'fogremover_trip_legs_v1';
 
 function todayIso(): string {
   const d = new Date();
@@ -32,6 +40,10 @@ function todayIso(): string {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+function makeId(prefix = 'leg'): string {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
 function stripZhan(name: string): string {
@@ -45,13 +57,10 @@ function stripZhan(name: string): string {
 function matchStopIndex(stops: StopInfo[], query: string): number {
   const q = stripZhan(query);
   if (!q) return -1;
-  // 1. Exact
   const exact = stops.findIndex((s) => stripZhan(s.station_name) === q);
   if (exact >= 0) return exact;
-  // 2. Prefix
   const prefix = stops.findIndex((s) => stripZhan(s.station_name).startsWith(q));
   if (prefix >= 0) return prefix;
-  // 3. Substring
   return stops.findIndex((s) => stripZhan(s.station_name).includes(q));
 }
 
@@ -74,7 +83,7 @@ function computeSegmentDurationMinutes(stopA?: StopInfo, stopB?: StopInfo): numb
   const startMin = parseHhmmMinutes(stopA.start_time) ?? parseHhmmMinutes(stopA.arrive_time);
   const endMin = parseHhmmMinutes(stopB.arrive_time) ?? parseHhmmMinutes(stopB.start_time);
   if (startMin === null || endMin === null) return null;
-  let diff = (stopB.day_offset * 1440 + endMin) - (stopA.day_offset * 1440 + startMin);
+  let diff = stopB.day_offset * 1440 + endMin - (stopA.day_offset * 1440 + startMin);
   if (diff <= 0 && Math.abs(diff) < 1440) {
     diff += 1440;
   }
@@ -112,58 +121,116 @@ function applySnappedStops(
   return next;
 }
 
-function buildDefaultTrackName(
+function buildLegTitle(
   trainCode: string,
   stops: StopInfo[],
   boardingIndex: number,
   alightingIndex: number,
-  date: string,
 ): string {
   const fromName = stops[boardingIndex]?.station_name || '';
   const toName = stops[alightingIndex]?.station_name || '';
-  const prefix = trainCode ? `${trainCode} ` : '';
-  if (fromName && toName) {
-    return `${prefix}${fromName}-${toName} ${date}`.trim();
+  if (trainCode && fromName && toName) return `${trainCode} ${fromName}→${toName}`;
+  if (fromName && toName) return `${fromName}→${toName}`;
+  return trainCode || '自建铁路';
+}
+
+function buildDefaultTrackNameForLegs(legs: TripLeg[], fallbackDate: string): string {
+  const visible = legs.filter(
+    (l) =>
+      l.visible &&
+      l.segments.some(
+        (s) =>
+          s.from_index >= l.boardingIndex &&
+          s.to_index <= l.alightingIndex &&
+          s.coordinates.length >= 2,
+      ),
+  );
+  if (visible.length === 0) return `铁路轨迹 ${fallbackDate}`;
+  if (visible.length === 1) {
+    const l = visible[0];
+    const fromName = l.stops[l.boardingIndex]?.station_name || '';
+    const toName = l.stops[l.alightingIndex]?.station_name || '';
+    const prefix = l.trainCode ? `${l.trainCode} ` : '';
+    if (fromName && toName) return `${prefix}${fromName}-${toName} ${l.date}`.trim();
+    return `${l.title} ${l.date}`.trim();
   }
-  return `铁路轨迹 ${date}`;
+  return `铁路总图_${visible.length}趟_${fallbackDate}`;
+}
+
+function speedForProfile(profile: RouteProfile): number {
+  if (profile === 'tgv_all' || profile === 'all_tracks_1435') return 260;
+  if (profile === 'non_tgv') return 110;
+  return 200;
+}
+
+function serializeLegsForStorage(legs: TripLeg[]): string {
+  const stripped = legs.map((leg) => ({
+    ...leg,
+    initialSnapshot: null,
+    segments: leg.segments.map((s) => ({ ...s, routing: false })),
+  }));
+  return JSON.stringify({ version: 1, legs: stripped });
+}
+
+function loadLegsFromStorage(): TripLeg[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    const items = Array.isArray(parsed) ? parsed : parsed?.legs;
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter((l): l is TripLeg => l && typeof l.id === 'string' && Array.isArray(l.stops) && Array.isArray(l.segments))
+      .map((l, idx) => ({
+        ...l,
+        color: l.color || LEG_COLORS[idx % LEG_COLORS.length],
+        visible: l.visible !== false,
+        segments: l.segments.map((s) => ({ ...s, routing: false })),
+        initialSnapshot: cloneSnapshot(l.stops, l.segments),
+      }));
+  } catch {
+    return [];
+  }
 }
 
 export default function App() {
+  const initialLegsRef = useRef<TripLeg[] | null>(null);
+  if (initialLegsRef.current === null) {
+    initialLegsRef.current = loadLegsFromStorage();
+  }
+
   const [mode, setMode] = useState<SearchMode>('train');
   const [date, setDate] = useState<string>(todayIso());
   const [profilePreference, setProfilePreference] = useState<ProfilePreference>('auto');
-  const [trainSuggestedProfile, setTrainSuggestedProfile] = useState<RouteProfile>('all_tracks_1435');
-  const effectiveProfile: RouteProfile =
-    profilePreference === 'auto' ? trainSuggestedProfile : profilePreference;
+
+  const [legs, setLegs] = useState<TripLeg[]>(() => initialLegsRef.current || []);
+  const [activeLegId, setActiveLegId] = useState<string | null>(() => {
+    const list = initialLegsRef.current || [];
+    return list.length > 0 ? list[0].id : null;
+  });
 
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const [candidates, setCandidates] = useState<TrainCandidate[]>([]);
-  const [matchedDate, setMatchedDate] = useState<string | null>(null);
-  const [selectedTrainCode, setSelectedTrainCode] = useState<string>('');
-  const [selectedTrainNo, setSelectedTrainNo] = useState<string | null>(null);
-  const [pendingOriginQuery, setPendingOriginQuery] = useState<string>('');
-  const [pendingDestQuery, setPendingDestQuery] = useState<string>('');
+  const [batchItems, setBatchItems] = useState<BatchItemState[]>([]);
+  const [batchRunning, setBatchRunning] = useState(false);
 
   const [manualDraftStops, setManualDraftStops] = useState<StationResult[]>([]);
 
-  const [stops, setStops] = useState<StopInfo[]>([]);
-  const [segments, setSegments] = useState<SegmentState[]>([]);
-  const [initialSnapshot, setInitialSnapshot] = useState<RouteSnapshot | null>(null);
   const [past, setPast] = useState<RouteSnapshot[]>([]);
   const [future, setFuture] = useState<RouteSnapshot[]>([]);
 
-  const [boardingIndex, setBoardingIndex] = useState(0);
-  const [alightingIndex, setAlightingIndex] = useState(0);
   const [pickingStopIndex, setPickingStopIndex] = useState<number | null>(null);
-
-  const [fitVersion, setFitVersion] = useState(0);
+  const [fitVersion, setFitVersion] = useState(() =>
+    (initialLegsRef.current?.length || 0) > 0 ? 1 : 0,
+  );
+  const [fitScope, setFitScope] = useState<'active' | 'all'>('all');
   const [focusSegmentId, setFocusSegmentId] = useState<string | null>(null);
 
   const [trackName, setTrackName] = useState('');
+  const [trackNameDirty, setTrackNameDirty] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('gpx');
   const [maxGapMeters, setMaxGapMeters] = useState(300);
   const [includeTimestamps, setIncludeTimestamps] = useState(true);
@@ -172,135 +239,179 @@ export default function App() {
   const [exporting, setExporting] = useState(false);
   const [lastDownloadedFile, setLastDownloadedFile] = useState<string | null>(null);
 
-  // Refs for latest state inside async callbacks
-  const stopsRef = useRef<StopInfo[]>(stops);
-  const segmentsRef = useRef<SegmentState[]>(segments);
-  stopsRef.current = stops;
-  segmentsRef.current = segments;
+  const legsRef = useRef<TripLeg[]>(legs);
+  const activeLegIdRef = useRef<string | null>(activeLegId);
+  const colorIdxRef = useRef<number>(initialLegsRef.current?.length || 0);
+  legsRef.current = legs;
+  activeLegIdRef.current = activeLegId;
 
-  // Monotonic token per segment to prevent stale async reroutes from overwriting newer edits
   const segReqTokensRef = useRef<Map<string, number>>(new Map());
 
+  const activeLeg = useMemo(
+    () => legs.find((l) => l.id === activeLegId) || null,
+    [legs, activeLegId],
+  );
+
+  const activeEffectiveProfile: RouteProfile = useMemo(() => {
+    if (!activeLeg) {
+      return profilePreference === 'auto' ? 'all_tracks_1435' : profilePreference;
+    }
+    return activeLeg.profilePreference === 'auto'
+      ? activeLeg.trainSuggestedProfile
+      : activeLeg.profilePreference;
+  }, [activeLeg, profilePreference]);
+
+  const displayedProfilePreference: ProfilePreference = activeLeg
+    ? activeLeg.profilePreference
+    : profilePreference;
+
+  // Persist legs to localStorage (debounced)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, serializeLegsForStorage(legs));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [legs]);
+
+  // Keep default export filename synced unless user edited it manually
+  useEffect(() => {
+    if (trackNameDirty) return;
+    if (legs.length === 0) {
+      setTrackName('');
+      return;
+    }
+    setTrackName(buildDefaultTrackNameForLegs(legs, date));
+  }, [legs, date, trackNameDirty]);
+
+  const nextColor = useCallback(() => {
+    const c = LEG_COLORS[colorIdxRef.current % LEG_COLORS.length];
+    colorIdxRef.current += 1;
+    return c;
+  }, []);
+
+  const updateActiveLeg = useCallback((updater: (leg: TripLeg) => TripLeg) => {
+    const id = activeLegIdRef.current;
+    if (!id) return;
+    setLegs((prev) => prev.map((l) => (l.id === id ? updater(l) : l)));
+  }, []);
+
   const pushHistory = useCallback(() => {
-    const snap = cloneSnapshot(stopsRef.current, segmentsRef.current);
+    const id = activeLegIdRef.current;
+    const leg = legsRef.current.find((l) => l.id === id);
+    if (!leg) return;
+    const snap = cloneSnapshot(leg.stops, leg.segments);
     setPast((prev) => [...prev.slice(-29), snap]);
     setFuture([]);
   }, []);
 
-  const rebuildExportName = useCallback(
-    (code: string, stopList: StopInfo[], bIdx: number, aIdx: number, d: string) => {
-      setTrackName(buildDefaultTrackName(code, stopList, bIdx, aIdx, d));
-    },
-    [],
-  );
+  // Shared core builder: fetches candidate stops, matches origin/dest, routes slice with optimization
+  const buildLegFromCandidate = useCallback(
+    async (opts: {
+      candidate: TrainCandidate;
+      timetableDateIso: string;
+      userTripDateIso: string;
+      profPref: ProfilePreference;
+      candidates: TrainCandidate[];
+      originQuery?: string;
+      destQuery?: string;
+      baseNotice?: string | null;
+      color?: string;
+      existingId?: string;
+    }): Promise<{ leg: TripLeg; totalKm: number; snappedCount: number; optimizedStopCount: number; optimizedDetourCount: number }> => {
+      const stopRes = await fetchTrainStops({
+        train_no: opts.candidate.train_no,
+        train_code: opts.candidate.train_code,
+        from_station: opts.candidate.from_station,
+        to_station: opts.candidate.to_station,
+        date: opts.timetableDateIso,
+      });
 
-  const loadCandidateStopsAndRoute = useCallback(
-    async (
-      candidate: TrainCandidate,
-      timetableDateIso: string,
-      userTripDateIso: string,
-      preferredProfile?: RouteProfile,
-      originQuery?: string,
-      destQuery?: string,
-      baseNotice?: string | null,
-    ) => {
-      setSelectedTrainNo(candidate.train_no);
-      setSelectedTrainCode(candidate.train_code);
-      setLoading(true);
-      setErrorMessage(null);
-      setLastDownloadedFile(null);
-      setStatusMessage(`正在获取 ${candidate.train_code} 经停站与铁路轨迹…`);
+      const notices: string[] = [];
+      if (opts.baseNotice) notices.push(opts.baseNotice);
 
-      try {
-        const stopRes = await fetchTrainStops({
-          train_no: candidate.train_no,
-          train_code: candidate.train_code,
-          from_station: candidate.from_station,
-          to_station: candidate.to_station,
-          date: timetableDateIso,
-        });
+      const fullStops = stopRes.stops;
+      let bIdx = 0;
+      let aIdx = Math.max(0, fullStops.length - 1);
 
-        const notices: string[] = [];
-        if (baseNotice) notices.push(baseNotice);
-
-        const fullStops = stopRes.stops;
-        let bIdx = 0;
-        let aIdx = Math.max(0, fullStops.length - 1);
-
-        const oq = (originQuery || '').trim();
-        const dq = (destQuery || '').trim();
-        if (oq || dq) {
-          const foundB = oq ? matchStopIndex(fullStops, oq) : 0;
-          const foundA = dq ? matchStopIndex(fullStops, dq) : fullStops.length - 1;
-          if (oq && foundB < 0) {
-            notices.push(`未在 ${stopRes.train_code} 停站中找到出发地「${oq}」，已默认显示全线，请在下方重新选择。`);
-          } else if (dq && foundA < 0) {
-            notices.push(`未在 ${stopRes.train_code} 停站中找到目的地「${dq}」，已默认显示全线，请在下方重新选择。`);
-          } else if (foundB >= foundA) {
-            notices.push(`出发地「${fullStops[foundB].station_name}」不在目的地「${fullStops[foundA].station_name}」之前，已默认显示全线。`);
-          } else {
-            bIdx = foundB;
-            aIdx = foundA;
-          }
+      const oq = (opts.originQuery || '').trim();
+      const dq = (opts.destQuery || '').trim();
+      if (oq || dq) {
+        const foundB = oq ? matchStopIndex(fullStops, oq) : 0;
+        const foundA = dq ? matchStopIndex(fullStops, dq) : fullStops.length - 1;
+        if (oq && foundB < 0) {
+          notices.push(`未在 ${stopRes.train_code} 停站中找到出发地「${oq}」，已默认显示全线。`);
+        } else if (dq && foundA < 0) {
+          notices.push(`未在 ${stopRes.train_code} 停站中找到目的地「${dq}」，已默认显示全线。`);
+        } else if (foundB >= foundA) {
+          notices.push(
+            `出发地「${fullStops[foundB].station_name}」不在目的地「${fullStops[foundA].station_name}」之前，已默认显示全线。`,
+          );
+        } else {
+          bIdx = foundB;
+          aIdx = foundA;
         }
-
-        const suggested = stopRes.suggested_profile;
-        setTrainSuggestedProfile(suggested);
-        const prof: RouteProfile =
-          preferredProfile ||
-          (profilePreference === 'auto' ? suggested : profilePreference);
-        setStops(fullStops);
-        setBoardingIndex(bIdx);
-        setAlightingIndex(aIdx);
-        setPickingStopIndex(null);
-
-        const sliceStops = fullStops.slice(bIdx, aIdx + 1);
-        const prevCtx = bIdx > 0 ? fullStops[bIdx - 1] : null;
-        const nextCtx = aIdx < fullStops.length - 1 ? fullStops[aIdx + 1] : null;
-        const routeRes = await routeTrain(sliceStops, prof, {
-          prevStop: prevCtx,
-          nextStop: nextCtx,
-        });
-        const sliceIndices = sliceStops.map((_, i) => bIdx + i);
-        const syncedStops = applySnappedStops(fullStops, sliceIndices, routeRes.snapped_stops);
-        setStops(syncedStops);
-
-        const segStates: SegmentState[] = routeRes.segments.map((s) => ({
-          ...s,
-          from_index: s.from_index + bIdx,
-          to_index: s.to_index + bIdx,
-          viaPoints: [],
-          routing: false,
-        }));
-        setSegments(segStates);
-        setInitialSnapshot(cloneSnapshot(syncedStops, segStates));
-        setPast([]);
-        setFuture([]);
-        rebuildExportName(stopRes.train_code, syncedStops, bIdx, aIdx, userTripDateIso);
-        setFitVersion((v) => v + 1);
-        setNoticeMessage(notices.length > 0 ? notices.join(' ') : null);
-
-        const missingCount = sliceStops.filter((s) => s.lat === null || s.lon === null).length;
-        const snappedCount = segStates.filter((s) => s.status === 'rail_snapped').length;
-        const optimizedStopCount = routeRes.optimized_stop_count ?? 0;
-        const optimizedDetourCount = segStates.filter(
-          (s) => s.warning && s.warning.includes('自动优化'),
-        ).length;
-        const rangeLabel =
-          syncedStops[bIdx] && syncedStops[aIdx]
-            ? `${syncedStops[bIdx].station_name}→${syncedStops[aIdx].station_name}`
-            : '';
-        setStatusMessage(
-          `已模拟 ${stopRes.train_code}${rangeLabel ? ` (${rangeLabel})` : ''}：${(routeRes.total_distance_m / 1000).toFixed(1)} km，${snappedCount}/${segStates.length} 区间吸附铁轨${optimizedStopCount > 0 ? `，已优化 ${optimizedStopCount} 处站场股道位置以消除折返` : ''}${optimizedDetourCount > 0 ? `，已自动修复 ${optimizedDetourCount} 处绕行` : ''}${missingCount > 0 ? `，${missingCount} 站缺坐标` : ''}`,
-        );
-      } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : '加载经停站或路由失败');
-        setStatusMessage(null);
-      } finally {
-        setLoading(false);
       }
+
+      const suggested = stopRes.suggested_profile;
+      const effectiveProf: RouteProfile =
+        opts.profPref === 'auto' ? suggested : opts.profPref;
+
+      const sliceStops = fullStops.slice(bIdx, aIdx + 1);
+      const prevCtx = bIdx > 0 ? fullStops[bIdx - 1] : null;
+      const nextCtx = aIdx < fullStops.length - 1 ? fullStops[aIdx + 1] : null;
+      const routeRes = await routeTrain(sliceStops, effectiveProf, {
+        prevStop: prevCtx,
+        nextStop: nextCtx,
+      });
+
+      const sliceIndices = sliceStops.map((_, i) => bIdx + i);
+      const syncedStops = applySnappedStops(fullStops, sliceIndices, routeRes.snapped_stops);
+      const segStates: SegmentState[] = routeRes.segments.map((s) => ({
+        ...s,
+        from_index: s.from_index + bIdx,
+        to_index: s.to_index + bIdx,
+        viaPoints: [],
+        routing: false,
+      }));
+
+      const leg: TripLeg = {
+        id: opts.existingId || makeId('leg'),
+        title: buildLegTitle(stopRes.train_code, syncedStops, bIdx, aIdx),
+        trainCode: stopRes.train_code,
+        trainNo: stopRes.train_no,
+        date: opts.userTripDateIso,
+        matchedDate: opts.timetableDateIso,
+        color: opts.color || nextColor(),
+        visible: true,
+        profilePreference: opts.profPref,
+        trainSuggestedProfile: suggested,
+        stops: syncedStops,
+        segments: segStates,
+        boardingIndex: bIdx,
+        alightingIndex: aIdx,
+        candidates: opts.candidates,
+        noticeMessage: notices.length > 0 ? notices.join(' ') : null,
+        initialSnapshot: cloneSnapshot(syncedStops, segStates),
+      };
+
+      const snappedCount = segStates.filter((s) => s.status === 'rail_snapped').length;
+      const optimizedDetourCount = segStates.filter(
+        (s) => s.warning && s.warning.includes('自动优化'),
+      ).length;
+
+      return {
+        leg,
+        totalKm: routeRes.total_distance_m / 1000,
+        snappedCount,
+        optimizedStopCount: routeRes.optimized_stop_count ?? 0,
+        optimizedDetourCount,
+      };
     },
-    [rebuildExportName, profilePreference],
+    [nextColor],
   );
 
   const handleSearchTrain = useCallback(
@@ -313,55 +424,201 @@ export default function App() {
       setLoading(true);
       setErrorMessage(null);
       setNoticeMessage(null);
-      setStatusMessage(`正在查询 12306 车次「${keyword}」…`);
       setLastDownloadedFile(null);
-      setPendingOriginQuery(originStation || '');
-      setPendingDestQuery(destStation || '');
+      setStatusMessage(`正在查询 12306 车次「${keyword}」…`);
       try {
         const res = await searchTrains(keyword, reqDate);
-        setMatchedDate(res.matched_date);
-        setCandidates(res.candidates);
         if (res.candidates.length === 0) {
           setStatusMessage(null);
-          setErrorMessage(`未找到车次「${keyword}」（已自动回退探测 12306 现行时刻表）。可切换至「手动选站建线」。`);
-          setLoading(false);
+          setErrorMessage(
+            `未找到车次「${keyword}」（已自动回退探测 12306 现行时刻表）。可切换至「手动选站」。`,
+          );
           return;
         }
-        const first = res.candidates[0];
-        setTrainSuggestedProfile(res.suggested_profile);
-        const chosenProfile: RouteProfile =
-          profilePreference === 'auto' ? res.suggested_profile : profilePreference;
-        await loadCandidateStopsAndRoute(
-          first,
-          res.matched_date,
-          reqDate,
-          chosenProfile,
-          originStation,
-          destStation,
-          res.notice,
+        const built = await buildLegFromCandidate({
+          candidate: res.candidates[0],
+          timetableDateIso: res.matched_date,
+          userTripDateIso: reqDate,
+          profPref: profilePreference,
+          candidates: res.candidates,
+          originQuery: originStation,
+          destQuery: destStation,
+          baseNotice: res.notice,
+        });
+
+        setLegs((prev) => [...prev, built.leg]);
+        setActiveLegId(built.leg.id);
+        setPast([]);
+        setFuture([]);
+        setPickingStopIndex(null);
+        setTrackNameDirty(false);
+        setFitScope('active');
+        setFitVersion((v) => v + 1);
+        setNoticeMessage(built.leg.noticeMessage);
+
+        setStatusMessage(
+          `已加入总图：${built.leg.title}（${built.totalKm.toFixed(1)} km，${built.snappedCount}/${built.leg.segments.length} 区间吸附铁轨${built.optimizedStopCount > 0 ? `，已优化 ${built.optimizedStopCount} 处站场股道` : ''}${built.optimizedDetourCount > 0 ? `，已修复 ${built.optimizedDetourCount} 处绕行` : ''}）`,
         );
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : '12306 查询失败');
         setStatusMessage(null);
+      } finally {
         setLoading(false);
       }
     },
-    [loadCandidateStopsAndRoute, profilePreference],
+    [buildLegFromCandidate, profilePreference],
   );
 
   const handleSelectCandidate = useCallback(
-    (candidate: TrainCandidate) => {
-      loadCandidateStopsAndRoute(
-        candidate,
-        matchedDate || date,
-        date,
-        undefined,
-        pendingOriginQuery,
-        pendingDestQuery,
-        noticeMessage,
+    async (candidate: TrainCandidate) => {
+      const current = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      if (!current) return;
+      setLoading(true);
+      setErrorMessage(null);
+      setStatusMessage(`正在切换至 ${candidate.train_code} (${candidate.from_station}→${candidate.to_station})…`);
+      try {
+        const built = await buildLegFromCandidate({
+          candidate,
+          timetableDateIso: current.matchedDate || current.date,
+          userTripDateIso: current.date,
+          profPref: current.profilePreference,
+          candidates: current.candidates,
+          baseNotice: current.noticeMessage,
+          color: current.color,
+          existingId: current.id,
+        });
+        setLegs((prev) => prev.map((l) => (l.id === current.id ? built.leg : l)));
+        setPast([]);
+        setFuture([]);
+        setTrackNameDirty(false);
+        setFitScope('active');
+        setFitVersion((v) => v + 1);
+        setStatusMessage(`已更新当前车次为 ${built.leg.title}（${built.totalKm.toFixed(1)} km）`);
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : '切换候选班次失败');
+        setStatusMessage(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [buildLegFromCandidate],
+  );
+
+  const processOneBatchItem = useCallback(
+    async (item: BatchItemState): Promise<string | null> => {
+      setBatchItems((prev) =>
+        prev.map((x) => (x.id === item.id ? { ...x, status: 'loading', message: '查询 12306 中…' } : x)),
+      );
+      try {
+        const res = await searchTrains(item.trainCode, item.date);
+        if (res.candidates.length === 0) {
+          throw new Error(`未找到车次 ${item.trainCode}`);
+        }
+        setBatchItems((prev) =>
+          prev.map((x) => (x.id === item.id ? { ...x, message: '模拟铁路与防折返优化中…' } : x)),
+        );
+        const built = await buildLegFromCandidate({
+          candidate: res.candidates[0],
+          timetableDateIso: res.matched_date,
+          userTripDateIso: item.date,
+          profPref: 'auto',
+          candidates: res.candidates,
+          originQuery: item.origin,
+          destQuery: item.dest,
+          baseNotice: res.notice,
+        });
+        setLegs((prev) => [...prev, built.leg]);
+        setBatchItems((prev) =>
+          prev.map((x) =>
+            x.id === item.id
+              ? {
+                  ...x,
+                  status: 'done',
+                  legId: built.leg.id,
+                  message: `${built.leg.title} · ${built.totalKm.toFixed(1)} km${built.optimizedStopCount > 0 ? `（优化 ${built.optimizedStopCount} 站）` : ''}`,
+                }
+              : x,
+          ),
+        );
+        return built.leg.id;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '解析失败';
+        setBatchItems((prev) =>
+          prev.map((x) => (x.id === item.id ? { ...x, status: 'error', message: msg } : x)),
+        );
+        return null;
+      }
+    },
+    [buildLegFromCandidate],
+  );
+
+  const handleBatchImport = useCallback(
+    async (rawText: string) => {
+      const parsed = parseBatchLines(rawText, date);
+      if (parsed.length === 0) {
+        setErrorMessage('未解析出有效车次，请按行输入（如 G1 北京南 上海虹桥）。');
+        return;
+      }
+      const items: BatchItemState[] = parsed.map((p) => ({
+        id: makeId('batch'),
+        rawLine: p.rawLine,
+        trainCode: p.trainCode,
+        origin: p.origin,
+        dest: p.dest,
+        date: p.date,
+        status: 'pending',
+      }));
+      setBatchItems(items);
+      setBatchRunning(true);
+      setErrorMessage(null);
+      setNoticeMessage(null);
+      setLastDownloadedFile(null);
+      setStatusMessage(`正在批量解析 ${items.length} 趟车次（2 路并发）…`);
+
+      let cursor = 0;
+      const createdIds: string[] = [];
+      const worker = async () => {
+        while (cursor < items.length) {
+          const idx = cursor++;
+          const id = await processOneBatchItem(items[idx]);
+          if (id) createdIds.push(id);
+        }
+      };
+
+      await Promise.all([worker(), worker()]);
+      setBatchRunning(false);
+      setTrackNameDirty(false);
+
+      if (createdIds.length > 0) {
+        if (!activeLegIdRef.current) {
+          setActiveLegId(createdIds[0]);
+        }
+        setFitScope('all');
+        setFitVersion((v) => v + 1);
+      }
+
+      const failCount = items.length - createdIds.length;
+      setStatusMessage(
+        `批量处理完成：成功 ${createdIds.length}/${items.length} 趟${failCount > 0 ? `，失败 ${failCount} 趟（可点击行内重试）` : ''}。`,
       );
     },
-    [loadCandidateStopsAndRoute, matchedDate, date, pendingOriginQuery, pendingDestQuery, noticeMessage],
+    [date, processOneBatchItem],
+  );
+
+  const handleRetryBatchItem = useCallback(
+    async (itemId: string) => {
+      const item = batchItems.find((x) => x.id === itemId);
+      if (!item) return;
+      setBatchRunning(true);
+      const id = await processOneBatchItem(item);
+      setBatchRunning(false);
+      if (id) {
+        if (!activeLegIdRef.current) setActiveLegId(id);
+        setFitScope('all');
+        setFitVersion((v) => v + 1);
+      }
+    },
+    [batchItems, processOneBatchItem],
   );
 
   const handleAddManualStop = useCallback((station: StationResult) => {
@@ -405,32 +662,49 @@ export default function App() {
         coord_source: st.source === 'photon' ? 'photon' : 'cn_stations',
       }));
 
-      setSelectedTrainCode('');
-      setSelectedTrainNo(null);
-      setCandidates([]);
-      setStops(stopInfos);
-      setBoardingIndex(0);
-      setAlightingIndex(stopInfos.length - 1);
-      setPickingStopIndex(null);
-
-      const routeRes = await routeTrain(stopInfos, effectiveProfile);
+      const effProf: RouteProfile =
+        profilePreference === 'auto' ? 'all_tracks_1435' : profilePreference;
+      const routeRes = await routeTrain(stopInfos, effProf);
       const manualIndices = stopInfos.map((_, i) => i);
       const syncedStops = applySnappedStops(stopInfos, manualIndices, routeRes.snapped_stops);
-      setStops(syncedStops);
       const segStates: SegmentState[] = routeRes.segments.map((s) => ({
         ...s,
         viaPoints: [],
         routing: false,
       }));
-      setSegments(segStates);
-      setInitialSnapshot(cloneSnapshot(syncedStops, segStates));
+
+      const leg: TripLeg = {
+        id: makeId('leg'),
+        title: buildLegTitle('', syncedStops, 0, syncedStops.length - 1),
+        trainCode: '',
+        trainNo: null,
+        date,
+        matchedDate: null,
+        color: nextColor(),
+        visible: true,
+        profilePreference,
+        trainSuggestedProfile: 'all_tracks_1435',
+        stops: syncedStops,
+        segments: segStates,
+        boardingIndex: 0,
+        alightingIndex: syncedStops.length - 1,
+        candidates: [],
+        noticeMessage: null,
+        initialSnapshot: cloneSnapshot(syncedStops, segStates),
+      };
+
+      setLegs((prev) => [...prev, leg]);
+      setActiveLegId(leg.id);
       setPast([]);
       setFuture([]);
-      rebuildExportName('', syncedStops, 0, syncedStops.length - 1, date);
+      setPickingStopIndex(null);
+      setTrackNameDirty(false);
+      setFitScope('active');
       setFitVersion((v) => v + 1);
+
       const optCount = routeRes.optimized_stop_count ?? 0;
       setStatusMessage(
-        `已生成自建铁路路线（${(routeRes.total_distance_m / 1000).toFixed(1)} km${optCount > 0 ? `，已优化 ${optCount} 处站场股道位置以消除折返` : ''}）`,
+        `已加入自建路线：${leg.title}（${(routeRes.total_distance_m / 1000).toFixed(1)} km${optCount > 0 ? `，已优化 ${optCount} 处站场股道` : ''}）`,
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : '路线生成失败');
@@ -438,17 +712,20 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [manualDraftStops, effectiveProfile, date, rebuildExportName]);
+  }, [manualDraftStops, profilePreference, date, nextColor]);
 
   const rerouteOneSegment = useCallback(
     async (
+      legId: string,
       segId: string,
       viaPoints: Coord[],
       profile: RouteProfile,
       customStops?: StopInfo[],
     ) => {
-      const currentStops = customStops || stopsRef.current;
-      const seg = segmentsRef.current.find((s) => s.id === segId);
+      const leg = legsRef.current.find((l) => l.id === legId);
+      if (!leg) return;
+      const currentStops = customStops || leg.stops;
+      const seg = leg.segments.find((s) => s.id === segId);
       if (!seg) return;
       const a = currentStops[seg.from_index];
       const b = currentStops[seg.to_index];
@@ -456,51 +733,71 @@ export default function App() {
         return;
       }
 
-      const token = (segReqTokensRef.current.get(segId) || 0) + 1;
-      segReqTokensRef.current.set(segId, token);
+      const tokenKey = `${legId}::${segId}`;
+      const token = (segReqTokensRef.current.get(tokenKey) || 0) + 1;
+      segReqTokensRef.current.set(tokenKey, token);
 
       const points: Coord[] = [[a.lat, a.lon], ...viaPoints, [b.lat, b.lon]];
       const durationMinutes = computeSegmentDurationMinutes(a, b);
-      setSegments((prev) =>
-        prev.map((s) =>
-          s.id === segId
-            ? { ...s, viaPoints, profile, routing: true }
-            : s,
+      setLegs((prev) =>
+        prev.map((l) =>
+          l.id === legId
+            ? {
+                ...l,
+                segments: l.segments.map((s) =>
+                  s.id === segId ? { ...s, viaPoints, profile, routing: true } : s,
+                ),
+              }
+            : l,
         ),
       );
 
       try {
         const res = await routeSegment(points, profile, durationMinutes);
-        if (segReqTokensRef.current.get(segId) !== token) return;
-        setSegments((prev) =>
-          prev.map((s) =>
-            s.id === segId
+        if (segReqTokensRef.current.get(tokenKey) !== token) return;
+        setLegs((prev) =>
+          prev.map((l) =>
+            l.id === legId
               ? {
-                  ...s,
-                  viaPoints,
-                  profile,
-                  actual_profile: res.actual_profile,
-                  coordinates: res.coordinates,
-                  distance_m: res.distance_m,
-                  status: res.status,
-                  warning: res.warning,
-                  routing: false,
+                  ...l,
+                  segments: l.segments.map((s) =>
+                    s.id === segId
+                      ? {
+                          ...s,
+                          viaPoints,
+                          profile,
+                          actual_profile: res.actual_profile,
+                          coordinates: res.coordinates,
+                          distance_m: res.distance_m,
+                          status: res.status,
+                          warning: res.warning,
+                          routing: false,
+                        }
+                      : s,
+                  ),
                 }
-              : s,
+              : l,
           ),
         );
       } catch (err) {
-        if (segReqTokensRef.current.get(segId) !== token) return;
-        setSegments((prev) =>
-          prev.map((s) =>
-            s.id === segId
+        if (segReqTokensRef.current.get(tokenKey) !== token) return;
+        setLegs((prev) =>
+          prev.map((l) =>
+            l.id === legId
               ? {
-                  ...s,
-                  routing: false,
-                  status: 'straight_fallback',
-                  warning: err instanceof Error ? err.message : '区间重算失败',
+                  ...l,
+                  segments: l.segments.map((s) =>
+                    s.id === segId
+                      ? {
+                          ...s,
+                          routing: false,
+                          status: 'straight_fallback',
+                          warning: err instanceof Error ? err.message : '区间重算失败',
+                        }
+                      : s,
+                  ),
                 }
-              : s,
+              : l,
           ),
         );
       }
@@ -508,18 +805,16 @@ export default function App() {
     [],
   );
 
-  // Route only missing adjacent stop pairs inside [nextB, nextA], preserving existing edits
   const ensureSegmentsForRange = useCallback(
-    async (nextB: number, nextA: number) => {
-      const currentStops = stopsRef.current;
-      const currentSegs = segmentsRef.current;
-      if (nextA <= nextB || currentStops.length < 2) return;
+    async (legId: string, nextB: number, nextA: number) => {
+      const leg = legsRef.current.find((l) => l.id === legId);
+      if (!leg || nextA <= nextB || leg.stops.length < 2) return;
 
-      const existingKeys = new Set(currentSegs.map((s) => `${s.from_index}-${s.to_index}`));
+      const existingKeys = new Set(leg.segments.map((s) => `${s.from_index}-${s.to_index}`));
       const validPairs: Array<{ idxA: number; idxB: number }> = [];
       let lastValidIdx: number | null = null;
       for (let i = nextB; i <= nextA; i++) {
-        const st = currentStops[i];
+        const st = leg.stops[i];
         if (!st || st.lat === null || st.lon === null) continue;
         if (lastValidIdx !== null) {
           if (!existingKeys.has(`${lastValidIdx}-${i}`)) {
@@ -530,11 +825,11 @@ export default function App() {
       }
 
       if (validPairs.length === 0) {
+        setFitScope('active');
         setFitVersion((v) => v + 1);
         return;
       }
 
-      // Group consecutive pairs into contiguous stop runs to route cleanly via routeTrain
       const runs: Array<number[]> = [];
       for (const pair of validPairs) {
         const lastRun = runs[runs.length - 1];
@@ -545,17 +840,21 @@ export default function App() {
         }
       }
 
+      const effProf: RouteProfile =
+        leg.profilePreference === 'auto' ? leg.trainSuggestedProfile : leg.profilePreference;
+
       setLoading(true);
       setStatusMessage(`正在按需补全 ${validPairs.length} 个新选区间的铁路轨迹…`);
       try {
         const added: SegmentState[] = [];
-        let updatedStops = currentStops;
+        let updatedStops = leg.stops;
+        const anchoredIndices = new Set<number>();
+        leg.segments.forEach((s) => {
+          anchoredIndices.add(s.from_index);
+          anchoredIndices.add(s.to_index);
+        });
+
         for (const runIndices of runs) {
-          const anchoredIndices = new Set<number>();
-          currentSegs.forEach((s) => {
-            anchoredIndices.add(s.from_index);
-            anchoredIndices.add(s.to_index);
-          });
           const runStops = runIndices.map((idx) =>
             anchoredIndices.has(idx)
               ? { ...updatedStops[idx], coord_source: 'manual' as const }
@@ -565,11 +864,11 @@ export default function App() {
           const lastIdx = runIndices[runIndices.length - 1];
           const prevCtx = firstIdx > 0 ? updatedStops[firstIdx - 1] : null;
           const nextCtx = lastIdx < updatedStops.length - 1 ? updatedStops[lastIdx + 1] : null;
-          const res = await routeTrain(runStops, effectiveProfile, {
+          const res = await routeTrain(runStops, effProf, {
             prevStop: prevCtx,
             nextStop: nextCtx,
           });
-          // Only sync coordinates for newly added stops that aren't already anchored by an existing segment
+
           if (res.snapped_stops && res.snapped_stops.length === runIndices.length) {
             const safeIndices: number[] = [];
             const safeCoords: Array<Coord | null> = [];
@@ -581,6 +880,7 @@ export default function App() {
             });
             updatedStops = applySnappedStops(updatedStops, safeIndices, safeCoords);
           }
+
           res.segments.forEach((seg) => {
             added.push({
               ...seg,
@@ -591,21 +891,29 @@ export default function App() {
             });
           });
         }
-        setStops(updatedStops);
-        setSegments((prev) => {
-          const mergedMap = new Map<string, SegmentState>();
-          prev.forEach((s) => mergedMap.set(`${s.from_index}-${s.to_index}`, s));
-          added.forEach((s) => {
-            const key = `${s.from_index}-${s.to_index}`;
-            if (!mergedMap.has(key)) mergedMap.set(key, s);
-          });
-          return Array.from(mergedMap.values()).sort(
-            (a, b) => a.from_index - b.from_index || a.to_index - b.to_index,
-          );
-        });
+
+        setLegs((prev) =>
+          prev.map((l) => {
+            if (l.id !== legId) return l;
+            const mergedMap = new Map<string, SegmentState>();
+            l.segments.forEach((s) => mergedMap.set(`${s.from_index}-${s.to_index}`, s));
+            added.forEach((s) => {
+              const key = `${s.from_index}-${s.to_index}`;
+              if (!mergedMap.has(key)) mergedMap.set(key, s);
+            });
+            return {
+              ...l,
+              stops: updatedStops,
+              segments: Array.from(mergedMap.values()).sort(
+                (a, b) => a.from_index - b.from_index || a.to_index - b.to_index,
+              ),
+            };
+          }),
+        );
+        setFitScope('active');
         setFitVersion((v) => v + 1);
         setStatusMessage(
-          `已更新乘车区间：${currentStops[nextB]?.station_name} → ${currentStops[nextA]?.station_name}`,
+          `已更新乘车区间：${updatedStops[nextB]?.station_name} → ${updatedStops[nextA]?.station_name}`,
         );
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : '补全区间轨迹失败');
@@ -614,130 +922,146 @@ export default function App() {
         setLoading(false);
       }
     },
-    [effectiveProfile],
+    [],
+  );
+
+  const handleProfilePreferenceChange = useCallback(
+    async (nextPref: ProfilePreference) => {
+      setProfilePreference(nextPref);
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      if (!leg) return;
+
+      const nextEffective: RouteProfile =
+        nextPref === 'auto' ? leg.trainSuggestedProfile : nextPref;
+
+      const currentActive = leg.segments.filter(
+        (seg) => seg.from_index >= leg.boardingIndex && seg.to_index <= leg.alightingIndex,
+      );
+      updateActiveLeg((l) => ({ ...l, profilePreference: nextPref }));
+      if (currentActive.length === 0) return;
+
+      pushHistory();
+      setStatusMessage(`正在将 ${leg.title} 切换为「${PROFILE_LABELS[nextEffective]}」…`);
+      await Promise.all(
+        currentActive.map((seg) =>
+          rerouteOneSegment(leg.id, seg.id, seg.viaPoints, nextEffective),
+        ),
+      );
+      setStatusMessage(`已将 ${leg.title} 切换为「${PROFILE_LABELS[nextEffective]}」`);
+    },
+    [updateActiveLeg, pushHistory, rerouteOneSegment],
   );
 
   const handleInsertViaPoint = useCallback(
     (segId: string, viaPoints: Coord[]) => {
-      const seg = segmentsRef.current.find((s) => s.id === segId);
-      if (!seg) return;
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      const seg = leg?.segments.find((s) => s.id === segId);
+      if (!leg || !seg) return;
       pushHistory();
-      rerouteOneSegment(segId, viaPoints, seg.profile);
+      rerouteOneSegment(leg.id, segId, viaPoints, seg.profile);
     },
     [pushHistory, rerouteOneSegment],
   );
 
   const handleMoveViaPoint = useCallback(
     (segId: string, viaIdx: number, coord: Coord) => {
-      const seg = segmentsRef.current.find((s) => s.id === segId);
-      if (!seg) return;
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      const seg = leg?.segments.find((s) => s.id === segId);
+      if (!leg || !seg) return;
       pushHistory();
       const nextVias = seg.viaPoints.map((v, i) => (i === viaIdx ? coord : v));
-      rerouteOneSegment(segId, nextVias, seg.profile);
+      rerouteOneSegment(leg.id, segId, nextVias, seg.profile);
     },
     [pushHistory, rerouteOneSegment],
   );
 
   const handleRemoveViaPoint = useCallback(
     (segId: string, viaIdx: number) => {
-      const seg = segmentsRef.current.find((s) => s.id === segId);
-      if (!seg) return;
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      const seg = leg?.segments.find((s) => s.id === segId);
+      if (!leg || !seg) return;
       pushHistory();
       const nextVias = seg.viaPoints.filter((_, i) => i !== viaIdx);
-      rerouteOneSegment(segId, nextVias, seg.profile);
+      rerouteOneSegment(leg.id, segId, nextVias, seg.profile);
     },
     [pushHistory, rerouteOneSegment],
   );
 
-  const handleProfilePreferenceChange = useCallback(
-    async (nextPref: ProfilePreference) => {
-      setProfilePreference(nextPref);
-      const nextEffective: RouteProfile =
-        nextPref === 'auto' ? trainSuggestedProfile : nextPref;
-
-      const currentActive = segmentsRef.current.filter(
-        (seg) => seg.from_index >= boardingIndex && seg.to_index <= alightingIndex,
-      );
-      if (currentActive.length === 0) return;
-
-      pushHistory();
-      setStatusMessage(`正在将当前路线切换为「${PROFILE_LABELS[nextEffective]}」…`);
-      await Promise.all(
-        currentActive.map((seg) =>
-          rerouteOneSegment(seg.id, seg.viaPoints, nextEffective),
-        ),
-      );
-      setStatusMessage(`已将当前路线切换为「${PROFILE_LABELS[nextEffective]}」`);
-    },
-    [trainSuggestedProfile, boardingIndex, alightingIndex, pushHistory, rerouteOneSegment],
-  );
-
   const handleSegmentProfileChange = useCallback(
     (segId: string, profile: RouteProfile) => {
-      const seg = segmentsRef.current.find((s) => s.id === segId);
-      if (!seg) return;
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      const seg = leg?.segments.find((s) => s.id === segId);
+      if (!leg || !seg) return;
       pushHistory();
-      rerouteOneSegment(segId, seg.viaPoints, profile);
+      rerouteOneSegment(leg.id, segId, seg.viaPoints, profile);
     },
     [pushHistory, rerouteOneSegment],
   );
 
   const handleClearSegmentViaPoints = useCallback(
     (segId: string) => {
-      const seg = segmentsRef.current.find((s) => s.id === segId);
-      if (!seg || seg.viaPoints.length === 0) return;
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      const seg = leg?.segments.find((s) => s.id === segId);
+      if (!leg || !seg || seg.viaPoints.length === 0) return;
       pushHistory();
-      rerouteOneSegment(segId, [], seg.profile);
+      rerouteOneSegment(leg.id, segId, [], seg.profile);
     },
     [pushHistory, rerouteOneSegment],
   );
 
   const applyNewStopCoordinate = useCallback(
     async (stopIdx: number, coord: Coord) => {
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      if (!leg) return;
       pushHistory();
-      const nextStops = stopsRef.current.map((s, idx) =>
+      const nextStops = leg.stops.map((s, idx) =>
         idx === stopIdx
           ? { ...s, lat: coord[0], lon: coord[1], coord_source: 'manual' as const }
           : s,
       );
-      setStops(nextStops);
+      updateActiveLeg((l) => ({ ...l, stops: nextStops }));
       setPickingStopIndex(null);
 
-      const affected = segmentsRef.current.filter(
+      const affected = leg.segments.filter(
         (seg) => seg.from_index === stopIdx || seg.to_index === stopIdx,
       );
       if (affected.length > 0) {
         await Promise.all(
           affected.map((seg) =>
-            rerouteOneSegment(seg.id, seg.viaPoints, seg.profile, nextStops),
+            rerouteOneSegment(leg.id, seg.id, seg.viaPoints, seg.profile, nextStops),
           ),
         );
       } else {
         try {
-          const sliceStops = nextStops.slice(boardingIndex, alightingIndex + 1);
-          const prevCtx = boardingIndex > 0 ? nextStops[boardingIndex - 1] : null;
-          const nextCtx = alightingIndex < nextStops.length - 1 ? nextStops[alightingIndex + 1] : null;
-          const routeRes = await routeTrain(sliceStops, effectiveProfile, {
+          const sliceStops = nextStops.slice(leg.boardingIndex, leg.alightingIndex + 1);
+          const prevCtx = leg.boardingIndex > 0 ? nextStops[leg.boardingIndex - 1] : null;
+          const nextCtx =
+            leg.alightingIndex < nextStops.length - 1 ? nextStops[leg.alightingIndex + 1] : null;
+          const effProf: RouteProfile =
+            leg.profilePreference === 'auto' ? leg.trainSuggestedProfile : leg.profilePreference;
+          const routeRes = await routeTrain(sliceStops, effProf, {
             prevStop: prevCtx,
             nextStop: nextCtx,
           });
-          const sliceIndices = sliceStops.map((_, i) => boardingIndex + i);
-          setStops(applySnappedStops(nextStops, sliceIndices, routeRes.snapped_stops));
-          setSegments(
-            routeRes.segments.map((s) => ({
+          const sliceIndices = sliceStops.map((_, i) => leg.boardingIndex + i);
+          const syncedStops = applySnappedStops(nextStops, sliceIndices, routeRes.snapped_stops);
+          updateActiveLeg((l) => ({
+            ...l,
+            stops: syncedStops,
+            segments: routeRes.segments.map((s) => ({
               ...s,
-              from_index: s.from_index + boardingIndex,
-              to_index: s.to_index + boardingIndex,
+              from_index: s.from_index + leg.boardingIndex,
+              to_index: s.to_index + leg.boardingIndex,
               viaPoints: [],
               routing: false,
             })),
-          );
+          }));
         } catch (err) {
           setErrorMessage(err instanceof Error ? err.message : '重新连通铁路失败');
         }
       }
     },
-    [pushHistory, rerouteOneSegment, effectiveProfile, boardingIndex, alightingIndex],
+    [pushHistory, updateActiveLeg, rerouteOneSegment],
   );
 
   const handlePickStopCoord = useCallback(
@@ -759,91 +1083,252 @@ export default function App() {
   );
 
   const handleUndo = useCallback(() => {
+    const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+    if (!leg) return;
     setPast((prev) => {
       if (prev.length === 0) return prev;
       const target = prev[prev.length - 1];
-      const currentSnap = cloneSnapshot(stopsRef.current, segmentsRef.current);
+      const currentSnap = cloneSnapshot(leg.stops, leg.segments);
       setFuture((f) => [...f, currentSnap]);
-      setStops(target.stops);
-      setSegments(target.segments);
+      updateActiveLeg((l) => ({ ...l, stops: target.stops, segments: target.segments }));
       return prev.slice(0, -1);
     });
-  }, []);
+  }, [updateActiveLeg]);
 
   const handleRedo = useCallback(() => {
+    const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+    if (!leg) return;
     setFuture((prev) => {
       if (prev.length === 0) return prev;
       const target = prev[prev.length - 1];
-      const currentSnap = cloneSnapshot(stopsRef.current, segmentsRef.current);
+      const currentSnap = cloneSnapshot(leg.stops, leg.segments);
       setPast((p) => [...p, currentSnap]);
-      setStops(target.stops);
-      setSegments(target.segments);
+      updateActiveLeg((l) => ({ ...l, stops: target.stops, segments: target.segments }));
       return prev.slice(0, -1);
+    });
+  }, [updateActiveLeg]);
+
+  const handleResetEdits = useCallback(() => {
+    const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+    if (!leg || !leg.initialSnapshot) return;
+    pushHistory();
+    const restored = cloneSnapshot(leg.initialSnapshot.stops, leg.initialSnapshot.segments);
+    updateActiveLeg((l) => ({ ...l, stops: restored.stops, segments: restored.segments }));
+    setFitScope('active');
+    setFitVersion((v) => v + 1);
+  }, [pushHistory, updateActiveLeg]);
+
+  const handleBoardingChange = useCallback(
+    (idx: number) => {
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      if (!leg) return;
+      const nextAlight =
+        idx >= leg.alightingIndex ? Math.min(leg.stops.length - 1, idx + 1) : leg.alightingIndex;
+      updateActiveLeg((l) => ({
+        ...l,
+        boardingIndex: idx,
+        alightingIndex: nextAlight,
+        title: buildLegTitle(l.trainCode, l.stops, idx, nextAlight),
+      }));
+      ensureSegmentsForRange(leg.id, idx, nextAlight);
+    },
+    [updateActiveLeg, ensureSegmentsForRange],
+  );
+
+  const handleAlightingChange = useCallback(
+    (idx: number) => {
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      if (!leg || idx <= leg.boardingIndex) return;
+      updateActiveLeg((l) => ({
+        ...l,
+        alightingIndex: idx,
+        title: buildLegTitle(l.trainCode, l.stops, l.boardingIndex, idx),
+      }));
+      ensureSegmentsForRange(leg.id, leg.boardingIndex, idx);
+    },
+    [updateActiveLeg, ensureSegmentsForRange],
+  );
+
+  const handleResetFullRange = useCallback(() => {
+    const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+    if (!leg) return;
+    const lastIdx = Math.max(0, leg.stops.length - 1);
+    updateActiveLeg((l) => ({
+      ...l,
+      boardingIndex: 0,
+      alightingIndex: lastIdx,
+      title: buildLegTitle(l.trainCode, l.stops, 0, lastIdx),
+    }));
+    ensureSegmentsForRange(leg.id, 0, lastIdx);
+  }, [updateActiveLeg, ensureSegmentsForRange]);
+
+  const handleDateChange = useCallback(
+    (nextDate: string) => {
+      setDate(nextDate);
+      if (activeLegIdRef.current) {
+        updateActiveLeg((l) => ({ ...l, date: nextDate }));
+      }
+    },
+    [updateActiveLeg],
+  );
+
+  const handleSelectLeg = useCallback((legId: string) => {
+    const target = legsRef.current.find((l) => l.id === legId);
+    if (!target) return;
+    setActiveLegId(legId);
+    setPast([]);
+    setFuture([]);
+    setPickingStopIndex(null);
+    setNoticeMessage(target.noticeMessage);
+    setFitScope('active');
+    setFitVersion((v) => v + 1);
+  }, []);
+
+  const handleToggleLegVisible = useCallback((legId: string) => {
+    setLegs((prev) => prev.map((l) => (l.id === legId ? { ...l, visible: !l.visible } : l)));
+  }, []);
+
+  const handleRemoveLeg = useCallback((legId: string) => {
+    setLegs((prev) => {
+      const remaining = prev.filter((l) => l.id !== legId);
+      if (activeLegIdRef.current === legId) {
+        setActiveLegId(remaining.length > 0 ? remaining[0].id : null);
+        setPast([]);
+        setFuture([]);
+        setPickingStopIndex(null);
+      }
+      return remaining;
     });
   }, []);
 
-  const handleResetEdits = useCallback(() => {
-    if (!initialSnapshot) return;
-    pushHistory();
-    const restored = cloneSnapshot(initialSnapshot.stops, initialSnapshot.segments);
-    setStops(restored.stops);
-    setSegments(restored.segments);
-    setFitVersion((v) => v + 1);
-  }, [initialSnapshot, pushHistory]);
+  const handleClearAllLegs = useCallback(() => {
+    setLegs([]);
+    setActiveLegId(null);
+    setPast([]);
+    setFuture([]);
+    setPickingStopIndex(null);
+    setPreview(null);
+    setTrackNameDirty(false);
+    setLastDownloadedFile(null);
+    setStatusMessage('已清空全部行程。');
+  }, []);
 
-  const activeSegments = useMemo(
-    () =>
-      segments.filter(
-        (seg) => seg.from_index >= boardingIndex && seg.to_index <= alightingIndex,
-      ),
-    [segments, boardingIndex, alightingIndex],
-  );
+  const handleFitAllLegs = useCallback(() => {
+    setFitScope('all');
+    setFitVersion((v) => v + 1);
+  }, []);
+
+  const handleExportDraftJson = useCallback(() => {
+    const content = serializeLegsForStorage(legsRef.current);
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fogremover_draft_${todayIso()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setStatusMessage('已导出行程草稿 JSON（可在下次导入恢复全部微调）。');
+  }, []);
+
+  const handleImportDraftJson = useCallback((file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '{}'));
+        const items = Array.isArray(parsed) ? parsed : parsed?.legs;
+        if (!Array.isArray(items) || items.length === 0) {
+          throw new Error('草稿文件中没有有效行程。');
+        }
+        const restored: TripLeg[] = items
+          .filter((l: unknown): l is TripLeg => {
+            if (!l || typeof l !== 'object') return false;
+            const obj = l as Record<string, unknown>;
+            return typeof obj.id === 'string' && Array.isArray(obj.stops) && Array.isArray(obj.segments);
+          })
+          .map((l, idx) => ({
+            ...l,
+            id: makeId('leg'),
+            color: l.color || LEG_COLORS[idx % LEG_COLORS.length],
+            visible: l.visible !== false,
+            segments: l.segments.map((s) => ({ ...s, routing: false })),
+            initialSnapshot: cloneSnapshot(l.stops, l.segments),
+          }));
+        if (restored.length === 0) throw new Error('草稿格式不正确。');
+        setLegs(restored);
+        setActiveLegId(restored[0].id);
+        setPast([]);
+        setFuture([]);
+        setTrackNameDirty(false);
+        setFitScope('all');
+        setFitVersion((v) => v + 1);
+        setErrorMessage(null);
+        setStatusMessage(`已从草稿导入 ${restored.length} 趟行程。`);
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : '导入草稿 JSON 失败');
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+  }, []);
+
+  const visibleExportTracks = useMemo<ExportTrackInput[]>(() => {
+    const tracks: ExportTrackInput[] = [];
+    for (const leg of legs) {
+      if (!leg.visible) continue;
+      const validSegs = leg.segments.filter(
+        (s) =>
+          s.from_index >= leg.boardingIndex &&
+          s.to_index <= leg.alightingIndex &&
+          s.coordinates.length >= 2,
+      );
+      if (validSegs.length === 0) continue;
+      const effProf: RouteProfile =
+        leg.profilePreference === 'auto' ? leg.trainSuggestedProfile : leg.profilePreference;
+      tracks.push({
+        name: leg.title,
+        date: leg.date,
+        default_speed_kmh: speedForProfile(effProf),
+        segments: validSegs.map((seg) => {
+          const fromStop = leg.stops[seg.from_index];
+          const toStop = leg.stops[seg.to_index];
+          return {
+            name: `${seg.from_name}-${seg.to_name}`,
+            coordinates: seg.coordinates,
+            start_time: fromStop?.start_time,
+            start_day_offset: fromStop?.day_offset ?? 0,
+            arrive_time: toStop?.arrive_time,
+            arrive_day_offset: toStop?.day_offset ?? 0,
+          };
+        }),
+      });
+    }
+    return tracks;
+  }, [legs]);
 
   const buildExportRequest = useCallback((): ExportRequest | null => {
-    const validSegs = activeSegments.filter((s) => s.coordinates.length >= 2);
-    if (validSegs.length === 0) return null;
+    if (visibleExportTracks.length === 0) return null;
+    const defaultName = buildDefaultTrackNameForLegs(legs, date);
     return {
-      name:
-        trackName.trim() ||
-        buildDefaultTrackName(selectedTrainCode, stops, boardingIndex, alightingIndex, date),
+      name: trackName.trim() || defaultName,
       format: exportFormat,
       date,
       max_gap_meters: maxGapMeters,
       include_timestamps: includeTimestamps,
-      default_speed_kmh:
-        effectiveProfile === 'tgv_all' || effectiveProfile === 'all_tracks_1435'
-          ? 260
-          : effectiveProfile === 'non_tgv'
-            ? 110
-            : 200,
-      segments: validSegs.map((seg) => {
-        const fromStop = stops[seg.from_index];
-        const toStop = stops[seg.to_index];
-        return {
-          name: `${seg.from_name}-${seg.to_name}`,
-          coordinates: seg.coordinates,
-          start_time: fromStop?.start_time,
-          start_day_offset: fromStop?.day_offset ?? 0,
-          arrive_time: toStop?.arrive_time,
-          arrive_day_offset: toStop?.day_offset ?? 0,
-        };
-      }),
+      default_speed_kmh: speedForProfile(activeEffectiveProfile),
+      tracks: visibleExportTracks,
     };
   }, [
-    activeSegments,
-    trackName,
-    selectedTrainCode,
-    stops,
-    boardingIndex,
-    alightingIndex,
+    visibleExportTracks,
+    legs,
     date,
+    trackName,
     exportFormat,
     maxGapMeters,
     includeTimestamps,
-    effectiveProfile,
+    activeEffectiveProfile,
   ]);
 
-  // Debounced live export preview
   useEffect(() => {
     const req = buildExportRequest();
     if (!req) {
@@ -879,68 +1364,26 @@ export default function App() {
     }
   }, [buildExportRequest]);
 
-  const handleBoardingChange = useCallback(
-    (idx: number) => {
-      const nextAlight =
-        idx >= alightingIndex ? Math.min(stopsRef.current.length - 1, idx + 1) : alightingIndex;
-      setBoardingIndex(idx);
-      if (nextAlight !== alightingIndex) setAlightingIndex(nextAlight);
-      rebuildExportName(selectedTrainCode, stopsRef.current, idx, nextAlight, date);
-      ensureSegmentsForRange(idx, nextAlight);
-    },
-    [alightingIndex, selectedTrainCode, date, rebuildExportName, ensureSegmentsForRange],
-  );
-
-  const handleAlightingChange = useCallback(
-    (idx: number) => {
-      if (idx <= boardingIndex) return;
-      setAlightingIndex(idx);
-      rebuildExportName(selectedTrainCode, stopsRef.current, boardingIndex, idx, date);
-      ensureSegmentsForRange(boardingIndex, idx);
-    },
-    [boardingIndex, selectedTrainCode, date, rebuildExportName, ensureSegmentsForRange],
-  );
-
-  const handleResetFullRange = useCallback(() => {
-    const lastIdx = Math.max(0, stopsRef.current.length - 1);
-    setBoardingIndex(0);
-    setAlightingIndex(lastIdx);
-    rebuildExportName(selectedTrainCode, stopsRef.current, 0, lastIdx, date);
-    ensureSegmentsForRange(0, lastIdx);
-  }, [selectedTrainCode, date, rebuildExportName, ensureSegmentsForRange]);
-
-  const handleDateChange = useCallback(
-    (nextDate: string) => {
-      setDate(nextDate);
-      if (stopsRef.current.length >= 2) {
-        rebuildExportName(
-          selectedTrainCode,
-          stopsRef.current,
-          boardingIndex,
-          alightingIndex,
-          nextDate,
-        );
-      }
-    },
-    [selectedTrainCode, boardingIndex, alightingIndex, rebuildExportName],
-  );
-
   return (
     <main className="app-shell">
       <aside className="sidebar" aria-label="路线查询与导出控制面板">
         <TrainSearchPanel
           mode={mode}
           onModeChange={setMode}
-          date={date}
+          date={activeLeg ? activeLeg.date : date}
           onDateChange={handleDateChange}
-          profilePreference={profilePreference}
+          profilePreference={displayedProfilePreference}
           onProfilePreferenceChange={handleProfilePreferenceChange}
-          effectiveProfile={effectiveProfile}
+          effectiveProfile={activeEffectiveProfile}
           onSearchTrain={handleSearchTrain}
           onSelectCandidate={handleSelectCandidate}
-          candidates={candidates}
-          matchedDate={matchedDate}
-          selectedTrainNo={selectedTrainNo}
+          candidates={activeLeg?.candidates || []}
+          matchedDate={activeLeg?.matchedDate || null}
+          selectedTrainNo={activeLeg?.trainNo || null}
+          batchItems={batchItems}
+          batchRunning={batchRunning}
+          onBatchImport={handleBatchImport}
+          onRetryBatchItem={handleRetryBatchItem}
           manualDraftStops={manualDraftStops}
           onAddManualStop={handleAddManualStop}
           onRemoveManualStop={handleRemoveManualStop}
@@ -952,24 +1395,42 @@ export default function App() {
           errorMessage={errorMessage}
         />
 
-        <StopListPanel
-          stops={stops}
-          segments={segments}
-          boardingIndex={boardingIndex}
-          alightingIndex={alightingIndex}
-          onBoardingChange={handleBoardingChange}
-          onAlightingChange={handleAlightingChange}
-          onResetFullRange={handleResetFullRange}
-          onSegmentProfileChange={handleSegmentProfileChange}
-          onClearSegmentViaPoints={handleClearSegmentViaPoints}
-          onFocusSegment={setFocusSegmentId}
-          pickingStopIndex={pickingStopIndex}
-          onStartPickStopCoord={setPickingStopIndex}
+        <TripBasketPanel
+          legs={legs}
+          activeLegId={activeLegId}
+          onSelectLeg={handleSelectLeg}
+          onToggleVisible={handleToggleLegVisible}
+          onRemoveLeg={handleRemoveLeg}
+          onClearAll={handleClearAllLegs}
+          onFitAll={handleFitAllLegs}
+          onExportDraftJson={handleExportDraftJson}
+          onImportDraftJson={handleImportDraftJson}
         />
 
+        {activeLeg && (
+          <StopListPanel
+            stops={activeLeg.stops}
+            segments={activeLeg.segments}
+            boardingIndex={activeLeg.boardingIndex}
+            alightingIndex={activeLeg.alightingIndex}
+            onBoardingChange={handleBoardingChange}
+            onAlightingChange={handleAlightingChange}
+            onResetFullRange={handleResetFullRange}
+            onSegmentProfileChange={handleSegmentProfileChange}
+            onClearSegmentViaPoints={handleClearSegmentViaPoints}
+            onFocusSegment={setFocusSegmentId}
+            pickingStopIndex={pickingStopIndex}
+            onStartPickStopCoord={setPickingStopIndex}
+          />
+        )}
+
         <ExportPanel
+          visibleLegCount={visibleExportTracks.length}
           trackName={trackName}
-          onTrackNameChange={setTrackName}
+          onTrackNameChange={(name) => {
+            setTrackName(name);
+            setTrackNameDirty(true);
+          }}
           format={exportFormat}
           onFormatChange={setExportFormat}
           maxGapMeters={maxGapMeters}
@@ -979,7 +1440,7 @@ export default function App() {
           preview={preview}
           previewLoading={previewLoading}
           exporting={exporting}
-          hasActiveRoute={activeSegments.some((s) => s.coordinates.length >= 2)}
+          hasActiveRoute={visibleExportTracks.length > 0}
           onExport={handleExport}
           lastDownloadedFile={lastDownloadedFile}
         />
@@ -987,13 +1448,18 @@ export default function App() {
 
       <section className="map-region" aria-label="卫星地图模拟区域">
         <MapView
-          stops={stops}
-          segments={segments}
-          boardingIndex={boardingIndex}
-          alightingIndex={alightingIndex}
+          legs={legs}
+          activeLegId={activeLegId}
+          stops={activeLeg?.stops || []}
+          segments={activeLeg?.segments || []}
+          boardingIndex={activeLeg?.boardingIndex ?? 0}
+          alightingIndex={activeLeg?.alightingIndex ?? 0}
           fitVersion={fitVersion}
+          fitScope={fitScope}
           focusSegmentId={focusSegmentId}
           onFocusHandled={() => setFocusSegmentId(null)}
+          onSelectLeg={handleSelectLeg}
+          onFitAllLegs={handleFitAllLegs}
           pickingStopIndex={pickingStopIndex}
           onPickStopCoord={handlePickStopCoord}
           onInsertViaPoint={handleInsertViaPoint}

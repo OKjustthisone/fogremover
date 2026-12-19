@@ -13,7 +13,7 @@ import {
   Map as MapIcon,
   TrainFront,
 } from 'lucide-react';
-import { Coord, SegmentState, StopInfo } from '../types';
+import { Coord, SegmentState, StopInfo, TripLeg } from '../types';
 import { createChineseLabelsStyle } from '../utils/chineseLabelsStyle';
 import {
   buildCumulativePolyline,
@@ -24,13 +24,18 @@ import {
 type BaseLayerId = 'satellite' | 'osm' | 'dark';
 
 interface MapViewProps {
+  legs: TripLeg[];
+  activeLegId: string | null;
   stops: StopInfo[];
   segments: SegmentState[];
   boardingIndex: number;
   alightingIndex: number;
   fitVersion: number;
+  fitScope: 'active' | 'all';
   focusSegmentId: string | null;
   onFocusHandled: () => void;
+  onSelectLeg: (legId: string) => void;
+  onFitAllLegs: () => void;
   pickingStopIndex: number | null;
   onPickStopCoord: (stopIdx: number, coord: Coord) => void;
   onInsertViaPoint: (segId: string, viaPoints: Coord[]) => void;
@@ -67,6 +72,15 @@ function createStationIcon(kind: 'start' | 'end' | 'mid' | 'muted', label: strin
   });
 }
 
+function createLegEndpointIcon(color: string) {
+  return L.divIcon({
+    className: 'station-marker-wrapper',
+    html: `<div class="leg-endpoint-dot" style="background:${color}"></div>`,
+    iconSize: [10, 10],
+    iconAnchor: [5, 5],
+  });
+}
+
 function createViaIcon(index: number) {
   return L.divIcon({
     className: 'via-marker-wrapper',
@@ -89,13 +103,18 @@ function createTrainIcon(bearingDeg: number) {
 }
 
 export const MapView: React.FC<MapViewProps> = ({
+  legs,
+  activeLegId,
   stops,
   segments,
   boardingIndex,
   alightingIndex,
   fitVersion,
+  fitScope,
   focusSegmentId,
   onFocusHandled,
+  onSelectLeg,
+  onFitAllLegs,
   pickingStopIndex,
   onPickStopCoord,
   onInsertViaPoint,
@@ -113,6 +132,7 @@ export const MapView: React.FC<MapViewProps> = ({
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const labelsLayerRef = useRef<L.Layer | null>(null);
   const railLayerRef = useRef<L.TileLayer | null>(null);
+  const bgRouteGroupRef = useRef<L.LayerGroup | null>(null);
   const routeGroupRef = useRef<L.LayerGroup | null>(null);
   const markerGroupRef = useRef<L.LayerGroup | null>(null);
   const simMarkerRef = useRef<L.Marker | null>(null);
@@ -131,6 +151,7 @@ export const MapView: React.FC<MapViewProps> = ({
     onMoveViaPoint,
     onRemoveViaPoint,
     onMoveStop,
+    onSelectLeg,
   });
   callbacksRef.current = {
     pickingStopIndex,
@@ -139,14 +160,23 @@ export const MapView: React.FC<MapViewProps> = ({
     onMoveViaPoint,
     onRemoveViaPoint,
     onMoveStop,
+    onSelectLeg,
   };
+
+  const activeLeg = useMemo(
+    () => legs.find((l) => l.id === activeLegId) || null,
+    [legs, activeLegId],
+  );
+  const activeLegVisible = activeLeg ? activeLeg.visible : false;
 
   const activeSegments = useMemo(
     () =>
-      segments.filter(
-        (seg) => seg.from_index >= boardingIndex && seg.to_index <= alightingIndex,
-      ),
-    [segments, boardingIndex, alightingIndex],
+      activeLegVisible
+        ? segments.filter(
+            (seg) => seg.from_index >= boardingIndex && seg.to_index <= alightingIndex,
+          )
+        : [],
+    [activeLegVisible, segments, boardingIndex, alightingIndex],
   );
 
   const combinedPoly = useMemo(
@@ -175,6 +205,13 @@ export const MapView: React.FC<MapViewProps> = ({
     }).addTo(map);
     baseLayerRef.current = sat;
 
+    const rail = L.tileLayer(TILE_URLS.rail, {
+      maxZoom: 19,
+      opacity: 0.65,
+      attribution: 'Rail &copy; OpenRailwayMap / OSM',
+    }).addTo(map);
+    railLayerRef.current = rail;
+
     const labelsPane = map.createPane('chineseLabelsPane');
     labelsPane.style.zIndex = '360';
     labelsPane.style.pointerEvents = 'none';
@@ -201,13 +238,7 @@ export const MapView: React.FC<MapViewProps> = ({
     }
     labelsLayerRef.current = labels;
 
-    const rail = L.tileLayer(TILE_URLS.rail, {
-      maxZoom: 19,
-      opacity: 0.65,
-      attribution: 'Rail &copy; OpenRailwayMap / OSM',
-    }).addTo(map);
-    railLayerRef.current = rail;
-
+    bgRouteGroupRef.current = L.layerGroup().addTo(map);
     routeGroupRef.current = L.layerGroup().addTo(map);
     markerGroupRef.current = L.layerGroup().addTo(map);
 
@@ -232,14 +263,12 @@ export const MapView: React.FC<MapViewProps> = ({
     };
   }, []);
 
-  // Update cursor when picking a station coordinate
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     el.classList.toggle('picking-mode', pickingStopIndex !== null);
   }, [pickingStopIndex]);
 
-  // Swap base tile layer
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -260,7 +289,6 @@ export const MapView: React.FC<MapViewProps> = ({
     baseLayerRef.current = layer;
   }, [baseLayer]);
 
-  // Toggle labels overlay
   useEffect(() => {
     const map = mapRef.current;
     const labels = labelsLayerRef.current;
@@ -272,7 +300,6 @@ export const MapView: React.FC<MapViewProps> = ({
     }
   }, [showLabels]);
 
-  // Toggle OpenRailwayMap overlay
   useEffect(() => {
     const map = mapRef.current;
     const rail = railLayerRef.current;
@@ -284,7 +311,74 @@ export const MapView: React.FC<MapViewProps> = ({
     }
   }, [showRailOverlay]);
 
-  // Draw route polylines & interactive markers
+  // Draw non-active visible legs underneath with distinct colors & click-to-edit
+  useEffect(() => {
+    const bgGroup = bgRouteGroupRef.current;
+    if (!bgGroup) return;
+    bgGroup.clearLayers();
+
+    legs.forEach((leg) => {
+      if (!leg.visible || leg.id === activeLegId) return;
+      const legSegs = leg.segments.filter(
+        (s) => s.from_index >= leg.boardingIndex && s.to_index <= leg.alightingIndex,
+      );
+      legSegs.forEach((seg) => {
+        if (seg.coordinates.length < 2) return;
+        L.polyline(seg.coordinates, {
+          color: '#020617',
+          weight: 5.5,
+          opacity: 0.65,
+          lineJoin: 'round',
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(bgGroup);
+
+        L.polyline(seg.coordinates, {
+          color: leg.color,
+          weight: 3,
+          opacity: 0.88,
+          dashArray: seg.status === 'straight_fallback' ? '6 6' : undefined,
+          lineJoin: 'round',
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(bgGroup);
+
+        const hit = L.polyline(seg.coordinates, {
+          color: leg.color,
+          weight: 12,
+          opacity: 0.0,
+          interactive: true,
+        }).addTo(bgGroup);
+
+        hit.bindTooltip(`${leg.title}（点击切换编辑此车次）`, {
+          sticky: true,
+          direction: 'top',
+          className: 'map-tooltip',
+        });
+        hit.on('click', (e: L.LeafletMouseEvent) => {
+          L.DomEvent.stopPropagation(e);
+          callbacksRef.current.onSelectLeg(leg.id);
+        });
+      });
+
+      const startStop = leg.stops[leg.boardingIndex];
+      const endStop = leg.stops[leg.alightingIndex];
+      [startStop, endStop].forEach((st) => {
+        if (!st || st.lat === null || st.lon === null) return;
+        const m = L.marker([st.lat, st.lon], {
+          icon: createLegEndpointIcon(leg.color),
+          zIndexOffset: 200,
+        }).addTo(bgGroup);
+        m.bindTooltip(`${leg.title} · ${st.station_name}`, {
+          direction: 'top',
+          className: 'map-tooltip',
+        });
+        m.on('click', () => callbacksRef.current.onSelectLeg(leg.id));
+      });
+    });
+  }, [legs, activeLegId]);
+
+  // Draw active leg polylines & interactive markers on top
   useEffect(() => {
     const routeGroup = routeGroupRef.current;
     const markerGroup = markerGroupRef.current;
@@ -293,7 +387,10 @@ export const MapView: React.FC<MapViewProps> = ({
     routeGroup.clearLayers();
     markerGroup.clearLayers();
 
-    // Draw inactive segments subtly
+    if (!activeLegVisible) return;
+
+    const activeColor = activeLeg?.color || '#22d3ee';
+
     segments.forEach((seg) => {
       const isActive =
         seg.from_index >= boardingIndex && seg.to_index <= alightingIndex;
@@ -302,48 +399,44 @@ export const MapView: React.FC<MapViewProps> = ({
         L.polyline(seg.coordinates, {
           color: '#64748b',
           weight: 2.5,
-          opacity: 0.45,
+          opacity: 0.4,
           dashArray: '6 6',
           interactive: false,
         }).addTo(routeGroup);
       }
     });
 
-    // Draw active segments with outer glow, core stroke, and wide hit target
     activeSegments.forEach((seg) => {
       if (seg.coordinates.length < 2) return;
       const coreColor =
         seg.status === 'rail_snapped'
-          ? '#22d3ee'
+          ? activeColor
           : seg.status === 'manual'
             ? '#fbbf24'
             : '#f87171';
       const dashArray = seg.status === 'straight_fallback' ? '8 8' : undefined;
 
-      // Dark halo for satellite imagery contrast
       L.polyline(seg.coordinates, {
         color: '#020617',
-        weight: seg.routing ? 8 : 7,
-        opacity: 0.72,
+        weight: seg.routing ? 9 : 8,
+        opacity: 0.78,
         lineJoin: 'round',
         lineCap: 'round',
         interactive: false,
       }).addTo(routeGroup);
 
-      // Luminous main stroke
       L.polyline(seg.coordinates, {
         color: seg.routing ? '#a855f7' : coreColor,
-        weight: 3.5,
-        opacity: seg.routing ? 0.9 : 0.96,
+        weight: 4,
+        opacity: 0.98,
         dashArray,
         lineJoin: 'round',
         lineCap: 'round',
         interactive: false,
       }).addTo(routeGroup);
 
-      // Wide transparent click hit target to insert via-points effortlessly
       const hitLine = L.polyline(seg.coordinates, {
-        color: '#22d3ee',
+        color: activeColor,
         weight: 16,
         opacity: 0.0,
         interactive: true,
@@ -372,7 +465,6 @@ export const MapView: React.FC<MapViewProps> = ({
         callbacksRef.current.onInsertViaPoint(seg.id, nextVias);
       });
 
-      // Draw draggable via-point markers
       seg.viaPoints.forEach((via, viaIdx) => {
         const vm = L.marker(via, {
           icon: createViaIcon(viaIdx),
@@ -414,7 +506,6 @@ export const MapView: React.FC<MapViewProps> = ({
       });
     });
 
-    // Draw station markers (draggable to fine-tune station location)
     stops.forEach((stop, idx) => {
       if (stop.lat === null || stop.lon === null) return;
       const inTrip = idx >= boardingIndex && idx <= alightingIndex;
@@ -448,30 +539,38 @@ export const MapView: React.FC<MapViewProps> = ({
         callbacksRef.current.onMoveStop(idx, [ll.lat, ll.lng]);
       });
     });
-  }, [stops, segments, activeSegments, boardingIndex, alightingIndex]);
+  }, [activeLeg, activeLegVisible, stops, segments, activeSegments, boardingIndex, alightingIndex]);
 
-  // Fit bounds when requested (e.g. new train loaded or user clicked fit)
+  // Fit bounds when requested
   useEffect(() => {
     const map = mapRef.current;
     if (!map || fitVersion === 0) return;
 
     const pts: Coord[] = [];
-    activeSegments.forEach((s) => pts.push(...s.coordinates));
-    if (pts.length === 0) {
-      stops.forEach((s) => {
-        if (s.lat !== null && s.lon !== null) pts.push([s.lat, s.lon]);
+    if (fitScope === 'all') {
+      legs.forEach((leg) => {
+        if (!leg.visible) return;
+        leg.segments
+          .filter((s) => s.from_index >= leg.boardingIndex && s.to_index <= leg.alightingIndex)
+          .forEach((s) => pts.push(...s.coordinates));
       });
+    } else {
+      activeSegments.forEach((s) => pts.push(...s.coordinates));
+      if (pts.length === 0) {
+        stops.forEach((s) => {
+          if (s.lat !== null && s.lon !== null) pts.push([s.lat, s.lon]);
+        });
+      }
     }
+
     if (pts.length === 0) return;
     if (pts.length === 1) {
       map.setView(pts[0], 13);
       return;
     }
-    const bounds = L.latLngBounds(pts);
-    map.fitBounds(bounds, { padding: [56, 56], maxZoom: 14 });
+    map.fitBounds(L.latLngBounds(pts), { padding: [56, 56], maxZoom: 14 });
   }, [fitVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Focus specific segment
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusSegmentId) return;
@@ -482,7 +581,6 @@ export const MapView: React.FC<MapViewProps> = ({
     onFocusHandled();
   }, [focusSegmentId, segments, onFocusHandled]);
 
-  // Reset playback when route changes dramatically
   useEffect(() => {
     if (combinedPoly.totalM <= 0) {
       setPlaying(false);
@@ -490,12 +588,10 @@ export const MapView: React.FC<MapViewProps> = ({
     }
   }, [combinedPoly.totalM]);
 
-  // Simulation playback loop
   useEffect(() => {
     if (!playing || combinedPoly.totalM <= 0) return;
     let rafId = 0;
     let lastTs = performance.now();
-    // Base train speed 220 km/h scaled by speedMult (m/s)
     const simMps = ((220 * 1000) / 3600) * speedMult;
 
     const tick = (now: number) => {
@@ -515,7 +611,6 @@ export const MapView: React.FC<MapViewProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [playing, speedMult, combinedPoly.totalM]);
 
-  // Sync simulation train marker position
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -547,23 +642,6 @@ export const MapView: React.FC<MapViewProps> = ({
       map.panTo(sample.coord, { animate: true, duration: 0.25 });
     }
   }, [combinedPoly, progress, playing]);
-
-  const handleFitAll = () => {
-    const map = mapRef.current;
-    if (!map) return;
-    const pts: Coord[] = [];
-    activeSegments.forEach((s) => pts.push(...s.coordinates));
-    if (pts.length === 0) {
-      stops.forEach((s) => {
-        if (s.lat !== null && s.lon !== null) pts.push([s.lat, s.lon]);
-      });
-    }
-    if (pts.length >= 2) {
-      map.fitBounds(L.latLngBounds(pts), { padding: [56, 56], maxZoom: 14 });
-    } else if (pts.length === 1) {
-      map.setView(pts[0], 13);
-    }
-  };
 
   const simDistKm = ((combinedPoly.totalM * progress) / 1000).toFixed(1);
   const totalDistKm = (combinedPoly.totalM / 1000).toFixed(1);
@@ -634,11 +712,11 @@ export const MapView: React.FC<MapViewProps> = ({
           <button
             type="button"
             className="map-tool-btn"
-            onClick={handleFitAll}
-            title="适应全线视野"
+            onClick={onFitAllLegs}
+            title="适应全部可见车次视野"
           >
             <Maximize2 size={14} />
-            <span>适应全线</span>
+            <span>适应全图</span>
           </button>
         </div>
       </div>
@@ -646,7 +724,10 @@ export const MapView: React.FC<MapViewProps> = ({
       {activeSegments.length > 0 && (
         <div className="map-toolbar-bottom" aria-label="微调与模拟运行工具栏">
           <div className="edit-tip-row">
-            <span className="edit-tip">点击路线添加途经点 · 拖拽节点微调 · 右键删除途经点</span>
+            <span className="edit-tip">
+              {activeLeg ? `当前编辑：${activeLeg.title} · ` : ''}
+              点击路线添加途经点 · 拖拽节点微调 · 右键删除
+            </span>
             <div className="undo-group">
               <button
                 type="button"
@@ -672,8 +753,8 @@ export const MapView: React.FC<MapViewProps> = ({
                 type="button"
                 className="icon-tool-btn"
                 onClick={onResetEdits}
-                title="重置全部微调"
-                aria-label="重置全部微调"
+                title="重置当前车次微调"
+                aria-label="重置当前车次微调"
               >
                 <RotateCcw size={14} />
               </button>
