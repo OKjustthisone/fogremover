@@ -1,0 +1,18 @@
+# Frontend dependencies & build artifacts
+frontend/node_modules/
+frontend/dist/
+
+# Python bytecode & virtualenvs
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Runtime cache
+backend/data/station_cache.json
+
+# OS / editor / environment / logs
+.DS_Store
+.env
+.env.*
+*.log

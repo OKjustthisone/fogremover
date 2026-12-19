@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import sys
+from pathlib import Path
+import unittest
+from unittest.mock import AsyncMock
+from urllib.parse import unquote
+import xml.etree.ElementTree as ET
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.models import ExportRequest, ExportSegmentInput, TrainRouteStopInput
+from app.services.rail_router import (
+    RailRouterService,
+    detect_hairpins,
+    offset_coord,
+    project_onto_polyline,
+)
+from app.services.stations import StationStore
+from app.services.track_export import (
+    build_content_disposition,
+    build_interpolated_track,
+    haversine_m,
+    render_gpx,
+    render_kml,
+)
+from app.services.train_12306 import Train12306Service, suggest_profile
+
+
+class StationStoreTests(unittest.TestCase):
+    def test_loads_bundled_stations_and_telecodes(self):
+        store = StationStore()
+        asyncio.run(store.initialize())
+        try:
+            self.assertGreater(len(store.coords), 5000)
+            self.assertGreater(len(store.name_to_telecode), 3000)
+
+            for name in ("北京南", "上海虹桥", "拉萨", "香港西九龙"):
+                lat, lon, source = asyncio.run(store.resolve_coord(name))
+                self.assertIsNotNone(lat, f"Missing lat for {name}")
+                self.assertIsNotNone(lon, f"Missing lon for {name}")
+                self.assertEqual(source, "cn_stations")
+
+            self.assertEqual(store.get_telecode("北京南"), "VNP")
+            self.assertEqual(store.get_telecode("上海虹桥"), "AOH")
+            self.assertEqual(store.get_telecode("拉萨"), "LSO")
+        finally:
+            asyncio.run(store.close())
+
+
+class TrackExportTests(unittest.TestCase):
+    def test_interpolation_respects_max_gap_and_valid_xml(self):
+        req = ExportRequest(
+            name="G1 北京南-上海虹桥",
+            format="gpx",
+            date="2026-12-19",
+            max_gap_meters=300,
+            include_timestamps=True,
+            segments=[
+                # Sparse long segment (~150 km)
+                ExportSegmentInput(
+                    name="北京南-沧州西",
+                    coordinates=[(39.863483, 116.372399), (38.306279, 116.761963)],
+                    start_time="23:30",
+                    start_day_offset=0,
+                    arrive_time="00:25",
+                    arrive_day_offset=1,
+                ),
+                # Overnight rollover segment continuing from 00:30
+                ExportSegmentInput(
+                    name="沧州西-德州东",
+                    coordinates=[(38.306279, 116.761963), (37.408934, 116.455821)],
+                    start_time="00:30",
+                    start_day_offset=1,
+                    arrive_time="01:05",
+                    arrive_day_offset=1,
+                ),
+            ],
+        )
+
+        pts, preview = build_interpolated_track(req)
+        self.assertGreater(len(pts), 800)
+        self.assertTrue(preview.checks.wgs84_valid)
+        self.assertTrue(preview.checks.gap_under_2km)
+        self.assertTrue(preview.checks.continuous_track)
+        self.assertTrue(preview.checks.timestamps_monotonic)
+        self.assertLessEqual(preview.max_gap_meters, 300.5)
+
+        for i in range(1, len(pts)):
+            d = haversine_m(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon)
+            self.assertLessEqual(d, 300.5, f"Gap {d}m exceeded max at index {i}")
+            self.assertGreaterEqual(pts[i].time_utc, pts[i - 1].time_utc)
+
+        gpx_xml = render_gpx(req.name, pts, include_timestamps=True)
+        root_gpx = ET.fromstring(gpx_xml)
+        self.assertTrue(root_gpx.tag.endswith("gpx"))
+        trkpts = root_gpx.findall(".//{http://www.topografix.com/GPX/1/1}trkpt")
+        self.assertEqual(len(trkpts), len(pts))
+
+        kml_xml = render_kml(req.name, pts)
+        root_kml = ET.fromstring(kml_xml)
+        self.assertTrue(root_kml.tag.endswith("kml"))
+        coords_el = root_kml.find(".//{http://www.opengis.net/kml/2.2}coordinates")
+        self.assertIsNotNone(coords_el)
+        self.assertTrue((coords_el.text or "").startswith(f"{pts[0].lon:.6f},{pts[0].lat:.6f},0"))
+
+    def test_content_disposition_utf8_rfc5987(self):
+        header = build_content_disposition("G1 北京南-上海虹桥 2026-12-19", "gpx")
+        self.assertIn('filename="fogremover_track.gpx"', header)
+        self.assertIn("filename*=UTF-8''", header)
+        encoded = header.split("filename*=UTF-8''", 1)[1]
+        self.assertEqual(unquote(encoded), "G1 北京南-上海虹桥 2026-12-19.gpx")
+
+
+class ApiTests(unittest.TestCase):
+    def test_api_health_stations_and_export(self):
+        with TestClient(app) as client:
+            r = client.get("/api/health")
+            self.assertEqual(r.status_code, 200)
+            body = r.json()
+            self.assertEqual(body["status"], "ok")
+            self.assertGreater(body["stations_loaded"], 5000)
+
+            rs = client.get("/api/stations/search", params={"q": "北京南"})
+            self.assertEqual(rs.status_code, 200)
+            items = rs.json()
+            self.assertTrue(any(x["name"] == "北京南" for x in items))
+
+            payload = {
+                "name": "测试 G1 北京南-沧州西",
+                "format": "gpx",
+                "date": "2026-12-19",
+                "max_gap_meters": 500,
+                "include_timestamps": True,
+                "segments": [
+                    {
+                        "name": "北京南-沧州西",
+                        "coordinates": [[39.863483, 116.372399], [38.306279, 116.761963]],
+                        "start_time": "06:30",
+                        "start_day_offset": 0,
+                        "arrive_time": "07:18",
+                        "arrive_day_offset": 0,
+                    }
+                ],
+            }
+
+            rp = client.post("/api/export/preview", json=payload)
+            self.assertEqual(rp.status_code, 200)
+            prev = rp.json()
+            self.assertTrue(prev["checks"]["gap_under_2km"])
+            self.assertGreater(prev["interpolated_points"], 300)
+
+            re_gpx = client.post("/api/export", json=payload)
+            self.assertEqual(re_gpx.status_code, 200)
+            self.assertIn("filename*=UTF-8''", re_gpx.headers["content-disposition"])
+            ET.fromstring(re_gpx.content)
+
+            payload_kml = {**payload, "format": "kml"}
+            re_kml = client.post("/api/export", json=payload_kml)
+            self.assertEqual(re_kml.status_code, 200)
+            self.assertIn("fogremover_track.kml", re_kml.headers["content-disposition"])
+            ET.fromstring(re_kml.content)
+
+
+class TrainAndRouterTests(unittest.TestCase):
+    def test_suggest_profile_defaults_to_standard_gauge_for_hsr(self):
+        self.assertEqual(suggest_profile("G1317"), "all_tracks_1435")
+        self.assertEqual(suggest_profile("C2001"), "all_tracks_1435")
+        self.assertEqual(suggest_profile("D311"), "all_tracks_1435")
+        self.assertEqual(suggest_profile("Z21"), "non_tgv")
+        self.assertEqual(suggest_profile("K105"), "non_tgv")
+
+    def test_rail_router_detour_guardrail_switches_from_tgv_all(self):
+        router = RailRouterService()
+        wuhu = (31.349784, 118.386002)
+        suzhou_south = (31.065556, 120.794940)
+
+        async def fake_orr(points, profile):
+            if profile == "tgv_all":
+                return [wuhu, (31.800299, 117.284875), suzhou_south], 544_500.0
+            if profile == "all_tracks_1435":
+                return [wuhu, (30.950, 118.769), (30.865, 120.018), suzhou_south], 290_200.0
+            if profile == "all_tracks":
+                return [wuhu, (30.950, 118.769), (30.865, 120.018), suzhou_south], 290_200.0
+            raise ValueError(f"unexpected profile {profile}")
+
+        router._call_orr = AsyncMock(side_effect=fake_orr)  # type: ignore[method-assign]
+        res = asyncio.run(
+            router.route_segment([wuhu, suzhou_south], profile="tgv_all", duration_minutes=79.0)
+        )
+        self.assertEqual(res.status, "rail_snapped")
+        self.assertEqual(res.actual_profile, "all_tracks_1435")
+        self.assertAlmostEqual(res.distance_m, 290_200.0, places=1)
+        self.assertIsNotNone(res.warning)
+        self.assertIn("自动优化", res.warning or "")
+
+    def test_historical_date_falls_back_to_active_timetable(self):
+        service = Train12306Service(StationStore())
+        today = dt.date.today()
+
+        async def fake_query(keyword, d):
+            if d == today:
+                return [
+                    {
+                        "date": today.strftime("%Y%m%d"),
+                        "from_station": "郑州东",
+                        "station_train_code": "G1317",
+                        "to_station": "上海南",
+                        "total_num": "8",
+                        "train_no": "38000G131702",
+                    }
+                ]
+            return []
+
+        service._query_search_api = AsyncMock(side_effect=fake_query)  # type: ignore[method-assign]
+        resp = asyncio.run(service.search_trains("G1317", date_str="2024-05-01"))
+        self.assertEqual(resp.requested_date, "2024-05-01")
+        self.assertEqual(resp.matched_date, today.isoformat())
+        self.assertTrue(resp.used_current_timetable_fallback)
+        self.assertEqual(len(resp.candidates), 1)
+        self.assertIn("2024-05-01", resp.notice or "")
+        self.assertEqual(resp.suggested_profile, "all_tracks_1435")
+
+    def test_project_onto_polyline_exact_chord(self):
+        # 2 km east-west chord; target sits 150 m north of its midpoint
+        a = (31.8000, 117.2000)
+        b = (31.8000, 117.2212)  # ~2000 m east at 31.8N
+        target = offset_coord((31.8000, 117.2106), 150.0, 0.0)
+        proj, dist_m = project_onto_polyline(target, [a, b])
+        self.assertLess(abs(proj[0] - 31.8000), 1e-5)
+        self.assertLess(haversine_m(proj[0], proj[1], 31.8000, 117.2106), 1.0)
+        self.assertLess(abs(dist_m - 150.0), 1.0)
+
+    def test_detect_hairpins_ignores_gentle_curves_and_micro_duplicates(self):
+        # Gentle eastbound curve: no hairpins
+        gentle = [(31.8000, 117.2000), (31.8010, 117.2050), (31.8012, 117.2100)]
+        self.assertEqual(detect_hairpins(gentle), [])
+
+        # Sharp 180-degree reversal: 1 hairpin detected
+        reversal = [(31.8000, 117.2000), (31.8000, 117.2050), (31.8000, 117.2000)]
+        self.assertEqual(len(detect_hairpins(reversal)), 1)
+
+        # Micro-jitter (< 3m) collapsed cleanly: no fake hairpin
+        jitter = [(31.8000, 117.2000), (31.800005, 117.200005), (31.8000, 117.2000)]
+        self.assertEqual(detect_hairpins(jitter), [])
+
+    def test_route_train_through_projection_and_locked_stop(self):
+        router = RailRouterService()
+        s_prev = TrainRouteStopInput(station_no="01", station_name="阜阳西", lat=32.885, lon=115.748)
+        s_mid_raw = (31.8003, 117.2849)  # north yard (200m off south through track)
+        s_mid = TrainRouteStopInput(station_no="02", station_name="合肥南", lat=s_mid_raw[0], lon=s_mid_raw[1])
+        s_next = TrainRouteStopInput(station_no="03", station_name="芜湖", lat=31.350, lon=118.386)
+        south_track = (31.7985, 117.2849)
+
+        async def fake_orr(points, profile):
+            # Direct prev -> next passes east-west right through south_track
+            if len(points) == 2 and abs(points[0][0] - 32.885) < 1e-3 and abs(points[1][0] - 31.350) < 1e-3:
+                return [points[0], (31.7985, 117.2700), south_track, (31.7985, 117.3000), points[1]], 368_000.0
+            # Routing to north yard produces a hairpin; routing to south_track is clean
+            if any(abs(p[0] - s_mid_raw[0]) < 1e-4 for p in points):
+                return [points[0], (31.790, 117.130), points[1]], 253_000.0
+            return [points[0], points[1]], 150_000.0
+
+        router._call_orr = AsyncMock(side_effect=fake_orr)  # type: ignore[method-assign]
+        # Unlocked intermediate stop using prev_stop/next_stop context: snapped onto south_track!
+        res = asyncio.run(
+            router.route_train([s_mid, s_next], profile="all_tracks_1435", prev_stop=s_prev)
+        )
+        self.assertEqual(res.optimized_stop_count, 1)
+        self.assertEqual(len(res.snapped_stops), 2)
+        self.assertIsNotNone(res.snapped_stops[0])
+        self.assertLess(haversine_m(res.snapped_stops[0][0], res.snapped_stops[0][1], south_track[0], south_track[1]), 5.0)
+
+        # Locked stop must NOT be moved
+        s_mid_locked = TrainRouteStopInput(
+            station_no="02", station_name="合肥南", lat=s_mid_raw[0], lon=s_mid_raw[1], locked=True
+        )
+        router_locked = RailRouterService()
+        router_locked._call_orr = AsyncMock(side_effect=fake_orr)  # type: ignore[method-assign]
+        res_locked = asyncio.run(
+            router_locked.route_train([s_mid_locked, s_next], profile="all_tracks_1435", prev_stop=s_prev)
+        )
+        self.assertEqual(res_locked.optimized_stop_count, 0)
+        self.assertEqual(res_locked.snapped_stops[0], s_mid_raw)
+
+    def test_route_train_endpoint_yard_probing_eliminates_hairpin(self):
+        router = RailRouterService()
+        a = TrainRouteStopInput(station_no="01", station_name="苏州北", lat=31.4237, lon=120.6389)
+        b_raw = (31.1960, 121.3162)
+        b = TrainRouteStopInput(station_no="02", station_name="上海虹桥", lat=b_raw[0], lon=b_raw[1])
+
+        async def fake_orr(points, profile):
+            dst = points[-1]
+            # Original b_raw causes a 180-deg hairpin near the terminus
+            if haversine_m(dst[0], dst[1], b_raw[0], b_raw[1]) < 10.0:
+                return [points[0], (31.1878, 121.3173), dst, (31.1878, 121.3173), dst], 76_800.0
+            # Shifted -100m south yard returns clean straight path
+            if dst[0] < b_raw[0] - 0.0007:
+                return [points[0], dst], 74_900.0
+            return [points[0], (31.1878, 121.3173), dst, (31.1878, 121.3173), dst], 76_900.0
+
+        router._call_orr = AsyncMock(side_effect=fake_orr)  # type: ignore[method-assign]
+        res = asyncio.run(router.route_train([a, b], profile="all_tracks_1435"))
+        self.assertEqual(res.optimized_stop_count, 1)
+        self.assertEqual(len(detect_hairpins(res.segments[0].coordinates)), 0)
+        self.assertAlmostEqual(res.segments[0].distance_m, 74_900.0, places=1)
+
+
+if __name__ == "__main__":
+    unittest.main()
