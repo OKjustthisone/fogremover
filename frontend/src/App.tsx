@@ -321,7 +321,14 @@ export default function App() {
       baseNotice?: string | null;
       color?: string;
       existingId?: string;
-    }): Promise<{ leg: TripLeg; totalKm: number; snappedCount: number; optimizedStopCount: number; optimizedDetourCount: number }> => {
+    }): Promise<{
+      leg: TripLeg;
+      totalKm: number;
+      snappedCount: number;
+      optimizedStopCount: number;
+      optimizedDetourCount: number;
+      remainingReversalCount: number;
+    }> => {
       const stopRes = await fetchTrainStops({
         train_no: opts.candidate.train_no,
         train_code: opts.candidate.train_code,
@@ -409,6 +416,7 @@ export default function App() {
         snappedCount,
         optimizedStopCount: routeRes.optimized_stop_count ?? 0,
         optimizedDetourCount,
+        remainingReversalCount: routeRes.remaining_reversal_count ?? 0,
       };
     },
     [nextColor],
@@ -456,8 +464,18 @@ export default function App() {
         setFitVersion((v) => v + 1);
         setNoticeMessage(built.leg.noticeMessage);
 
+        const optPart =
+          built.optimizedStopCount > 0
+            ? built.remainingReversalCount === 0
+              ? `，已校准 ${built.optimizedStopCount} 处站场同轨无折返`
+              : `，已校准 ${built.optimizedStopCount} 处站场股道`
+            : '';
+        const remPart =
+          built.remainingReversalCount > 0
+            ? `（仍有 ${built.remainingReversalCount} 处复杂折返，可拖动站点微调）`
+            : '';
         setStatusMessage(
-          `已加入总图：${built.leg.title}（${built.totalKm.toFixed(1)} km，${built.snappedCount}/${built.leg.segments.length} 区间吸附铁轨${built.optimizedStopCount > 0 ? `，已优化 ${built.optimizedStopCount} 处站场股道` : ''}${built.optimizedDetourCount > 0 ? `，已修复 ${built.optimizedDetourCount} 处绕行` : ''}）`,
+          `已加入总图：${built.leg.title}（${built.totalKm.toFixed(1)} km，${built.snappedCount}/${built.leg.segments.length} 区间吸附铁轨${optPart}${built.optimizedDetourCount > 0 ? `，已修复 ${built.optimizedDetourCount} 处绕行` : ''}）${remPart}`,
         );
       } catch (err) {
         setErrorMessage(err instanceof Error ? err.message : '12306 查询失败');
@@ -703,8 +721,16 @@ export default function App() {
       setFitVersion((v) => v + 1);
 
       const optCount = routeRes.optimized_stop_count ?? 0;
+      const remRev = routeRes.remaining_reversal_count ?? 0;
+      const optPart =
+        optCount > 0
+          ? remRev === 0
+            ? `，已校准 ${optCount} 处站场同轨无折返`
+            : `，已校准 ${optCount} 处站场股道`
+          : '';
+      const remPart = remRev > 0 ? `（仍有 ${remRev} 处复杂折返，可拖动站点微调）` : '';
       setStatusMessage(
-        `已加入自建路线：${leg.title}（${(routeRes.total_distance_m / 1000).toFixed(1)} km${optCount > 0 ? `，已优化 ${optCount} 处站场股道` : ''}）`,
+        `已加入自建路线：${leg.title}（${(routeRes.total_distance_m / 1000).toFixed(1)} km${optPart}）${remPart}`,
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : '路线生成失败');

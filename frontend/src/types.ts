@@ -93,6 +93,7 @@ export interface TrainRouteResponse {
   segments: TrainSegmentResult[];
   snapped_stops?: Array<Coord | null>;
   optimized_stop_count?: number;
+  remaining_reversal_count?: number;
 }
 
 export interface SegmentState extends TrainSegmentResult {

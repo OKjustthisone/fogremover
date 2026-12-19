@@ -46,13 +46,26 @@ HEADERS = {
     "Content-Type": "application/json",
 }
 
-YARD_OFFSETS_M: tuple[tuple[float, float], ...] = (
+PERP_OFFSETS_M: tuple[float, ...] = (
+    -220.0,
+    -150.0,
+    -80.0,
+    -30.0,
+    30.0,
+    80.0,
+    150.0,
+    220.0,
+)
+
+FALLBACK_AXIS_OFFSETS_M: tuple[tuple[float, float], ...] = (
     (100.0, 0.0),
     (-100.0, 0.0),
     (0.0, 100.0),
     (0.0, -100.0),
     (180.0, 0.0),
     (-180.0, 0.0),
+    (0.0, 180.0),
+    (0.0, -180.0),
 )
 
 VIA_OFFSETS_M: tuple[tuple[float, float], ...] = (
@@ -68,6 +81,40 @@ def offset_coord(pt: Coord, north_m: float, east_m: float) -> Coord:
     cos_lat = max(0.01, math.cos(math.radians(pt[0])))
     dlon = east_m / (METERS_PER_DEG_LAT * cos_lat)
     return (pt[0] + dlat, pt[1] + dlon)
+
+
+def _vec_local(a: Coord, b: Coord) -> tuple[float, float]:
+    cos_lat = max(0.01, math.cos(math.radians((a[0] + b[0]) * 0.5)))
+    return ((b[1] - a[1]) * cos_lat, b[0] - a[0])
+
+
+def _angle_deg(v1: tuple[float, float], v2: tuple[float, float]) -> float:
+    n1 = math.hypot(v1[0], v1[1])
+    n2 = math.hypot(v2[0], v2[1])
+    if n1 < 1e-12 or n2 < 1e-12:
+        return 0.0
+    cos_a = max(-1.0, min(1.0, (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2)))
+    return math.degrees(math.acos(cos_a))
+
+
+def _point_at_dist_back(coords: list[Coord], dist_m: float) -> Coord:
+    acc = 0.0
+    for i in range(len(coords) - 1, 0, -1):
+        d = haversine_m(coords[i][0], coords[i][1], coords[i - 1][0], coords[i - 1][1])
+        if acc + d >= dist_m:
+            return coords[i - 1]
+        acc += d
+    return coords[0]
+
+
+def _point_at_dist_fwd(coords: list[Coord], dist_m: float) -> Coord:
+    acc = 0.0
+    for i in range(0, len(coords) - 1):
+        d = haversine_m(coords[i][0], coords[i][1], coords[i + 1][0], coords[i + 1][1])
+        if acc + d >= dist_m:
+            return coords[i + 1]
+        acc += d
+    return coords[-1]
 
 
 def project_onto_polyline(target: Coord, poly: list[Coord]) -> tuple[Coord, float]:
@@ -120,22 +167,106 @@ def detect_hairpins(
 
     hits: list[tuple[int, float, float, float]] = []
     for i in range(1, len(clean) - 1):
-        p0 = clean[i - 1]
-        p1 = clean[i]
-        p2 = clean[i + 1]
-        cos_lat = max(0.01, math.cos(math.radians(p1[0])))
-        v1x = (p1[1] - p0[1]) * cos_lat
-        v1y = p1[0] - p0[0]
-        v2x = (p2[1] - p1[1]) * cos_lat
-        v2y = p2[0] - p1[0]
-        n1 = math.hypot(v1x, v1y)
-        n2 = math.hypot(v2x, v2y)
-        if n1 > 0.0 and n2 > 0.0:
-            cos_a = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (n1 * n2)))
-            deg = math.degrees(math.acos(cos_a))
-            if deg >= angle_threshold_deg:
-                hits.append((i, p1[0], p1[1], deg))
+        deg = _angle_deg(_vec_local(clean[i - 1], clean[i]), _vec_local(clean[i], clean[i + 1]))
+        if deg >= angle_threshold_deg:
+            hits.append((i, clean[i][0], clean[i][1], deg))
     return hits
+
+
+def detect_segment_reversals(
+    coords: list[Coord],
+    dedup_radius_m: float = 2000.0,
+) -> list[tuple[float, float, float]]:
+    """Detect BOTH sharp micro hairpins and smooth multi-vertex curved U-turns (150m/500m/1500m)."""
+    if len(coords) < 3:
+        return []
+
+    hits: list[tuple[float, float, float]] = []
+
+    def _add_hit(lat: float, lon: float, deg: float) -> None:
+        if not any(haversine_m(lat, lon, h[0], h[1]) < dedup_radius_m for h in hits):
+            hits.append((lat, lon, deg))
+
+    for _, lat, lon, deg in detect_hairpins(coords, angle_threshold_deg=135.0, min_step_m=3.0):
+        _add_hit(lat, lon, deg)
+
+    cum: list[float] = [0.0]
+    for i in range(1, len(coords)):
+        cum.append(cum[-1] + haversine_m(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]))
+
+    for win in (150.0, 500.0, 1500.0):
+        j_back = 0
+        j_fwd = 0
+        for i in range(1, len(coords) - 1):
+            while j_back < i and cum[i] - cum[j_back] > win:
+                j_back += 1
+            while j_fwd < len(coords) - 1 and cum[j_fwd] - cum[i] < win:
+                j_fwd += 1
+            if cum[i] - cum[j_back] < win * 0.4 or cum[j_fwd] - cum[i] < win * 0.4:
+                continue
+            deg = _angle_deg(_vec_local(coords[j_back], coords[i]), _vec_local(coords[i], coords[j_fwd]))
+            if deg >= 140.0:
+                _add_hit(coords[i][0], coords[i][1], deg)
+
+    return hits
+
+
+def count_station_join_reversals(seg_in: list[Coord], seg_out: list[Coord]) -> int:
+    """Count approach-to-departure reversals across a station join (micro, macro angles, and stem overlap)."""
+    if len(seg_in) < 2 or len(seg_out) < 2:
+        return 0
+    cnt = 0
+    if detect_hairpins(seg_in[-5:] + seg_out[:5], angle_threshold_deg=135.0, min_step_m=3.0):
+        cnt = 1
+    else:
+        mid = seg_in[-1]
+        for w in (60.0, 200.0, 600.0, 1500.0):
+            p_in = _point_at_dist_back(seg_in, w)
+            p_out = _point_at_dist_fwd(seg_out, w)
+            if _angle_deg(_vec_local(p_in, mid), _vec_local(mid, p_out)) >= 130.0:
+                cnt = 1
+                break
+
+    stem_in = _point_at_dist_back(seg_in, 250.0)
+    stem_out = _point_at_dist_fwd(seg_out, 250.0)
+    if (
+        haversine_m(stem_in[0], stem_in[1], mid := seg_in[-1][0], seg_in[-1][1]) >= 120.0
+        and haversine_m(stem_out[0], stem_out[1], mid, seg_in[-1][1]) >= 120.0
+        and haversine_m(stem_in[0], stem_in[1], stem_out[0], stem_out[1]) < 60.0
+    ):
+        cnt += 1
+    return cnt
+
+
+def _perpendicular_station_candidates(
+    base_pt: Coord,
+    track_tangent: tuple[float, float],
+    offsets_m: tuple[float, ...] = PERP_OFFSETS_M,
+) -> list[Coord]:
+    tx, ty = track_tangent
+    norm = math.hypot(tx, ty)
+    if norm < 1e-12:
+        return [offset_coord(base_pt, nm, em) for nm, em in FALLBACK_AXIS_OFFSETS_M]
+    ux = tx / norm
+    uy = ty / norm
+    px = -uy
+    py = ux
+    return [offset_coord(base_pt, py * off, px * off) for off in offsets_m]
+
+
+def _dedup_candidates(
+    candidates: list[Coord],
+    exclude: list[Coord],
+    min_sep_m: float = 10.0,
+) -> list[Coord]:
+    out: list[Coord] = []
+    seen = list(exclude)
+    for c in candidates:
+        if any(haversine_m(c[0], c[1], s[0], s[1]) < min_sep_m for s in seen):
+            continue
+        out.append(c)
+        seen.append(c)
+    return out
 
 
 def _parse_hhmm_minutes(value: Optional[str]) -> Optional[int]:
@@ -198,7 +329,8 @@ class RailRouterService:
     def _cache_key(
         self, points: list[Coord], profile: RouteProfile
     ) -> tuple[tuple[Coord, ...], RouteProfile]:
-        rounded = tuple((round(lat, 5), round(lon, 5)) for lat, lon in points)
+        # 6 decimals (~0.11m) avoids colliding opposite-direction double tracks (~4.5m apart)
+        rounded = tuple((round(lat, 6), round(lon, 6)) for lat, lon in points)
         return rounded, profile
 
     def _get_cached_raw(
@@ -283,7 +415,6 @@ class RailRouterService:
                 warning=None,
             )
 
-        # Avoid wasting an upstream call if all points collapse to virtually the same spot
         if len(points) == 2 and haversine_m(points[0][0], points[0][1], points[1][0], points[1][1]) < 5.0:
             return SegmentRouteResponse(
                 coordinates=[(float(lat), float(lon)) for lat, lon in points],
@@ -362,19 +493,19 @@ class RailRouterService:
                     f"已自动优化为 {actual_profile}（{chosen_dist_m / 1000.0:.1f} km）"
                 )
 
-        # Via-point parallel-track hairpin guard (tiny ±20m nudge across double/quad tracks)
+        # Via-point parallel-track reversal guard (tiny ±20m nudge across double/quad tracks)
         if len(points) >= 3:
-            current_hps = detect_hairpins(chosen_coords)
-            if current_hps:
+            current_revs = detect_segment_reversals(chosen_coords)
+            if current_revs:
                 best_via_coords = chosen_coords
                 best_via_dist = chosen_dist_m
-                best_via_hp_count = len(current_hps)
+                best_via_rev_count = len(current_revs)
                 for via_idx in range(1, len(points) - 1):
                     vp = points[via_idx]
-                    near_hp = any(
-                        haversine_m((hp[1], hp[2]), vp) <= 15_000.0 for hp in current_hps
+                    near_rev = any(
+                        haversine_m(rv[0], rv[1], vp[0], vp[1]) <= 15_000.0 for rv in current_revs
                     )
-                    if not near_hp:
+                    if not near_rev:
                         continue
                     for north_m, east_m in VIA_OFFSETS_M:
                         nudged = list(points)
@@ -383,16 +514,16 @@ class RailRouterService:
                             n_coords, n_dist = await self._call_orr_cached(nudged, actual_profile)
                         except Exception:
                             continue
-                        n_hp_count = len(detect_hairpins(n_coords))
-                        if n_hp_count < best_via_hp_count or (
-                            n_hp_count == best_via_hp_count and n_dist < best_via_dist * 0.995
+                        n_rev_count = len(detect_segment_reversals(n_coords))
+                        if n_rev_count < best_via_rev_count or (
+                            n_rev_count == best_via_rev_count and n_dist < best_via_dist * 0.995
                         ):
                             best_via_coords = n_coords
                             best_via_dist = n_dist
-                            best_via_hp_count = n_hp_count
-                    if best_via_hp_count == 0:
+                            best_via_rev_count = n_rev_count
+                    if best_via_rev_count == 0:
                         break
-                if best_via_hp_count < len(current_hps):
+                if best_via_rev_count < len(current_revs):
                     chosen_coords = best_via_coords
                     chosen_dist_m = best_via_dist
 
@@ -428,6 +559,7 @@ class RailRouterService:
                 segments=[],
                 snapped_stops=snapped_stops,
                 optimized_stop_count=0,
+                remaining_reversal_count=0,
             )
 
         n_valid = len(indexed_valid)
@@ -465,6 +597,13 @@ class RailRouterService:
                 actual_profile=res.actual_profile,
                 status=res.status,
                 warning=res.warning,
+            )
+
+        def _near_revs(coords: list[Coord], anchor: Coord, radius_m: float = 25_000.0) -> int:
+            return sum(
+                1
+                for rv in detect_segment_reversals(coords)
+                if haversine_m(rv[0], rv[1], anchor[0], anchor[1]) <= radius_m
             )
 
         if profile != "manual":
@@ -515,7 +654,7 @@ class RailRouterService:
         )
 
         if profile != "manual":
-            # Phase 3a: Station-join hairpin pass (re-project stop k+1 onto already-resolved k -> k+2)
+            # Phase 3A: Post-routing multi-scale audit & same-track repair for EVERY unlocked intermediate station
             for k in range(n_valid - 2):
                 mid_idx = k + 1
                 if locked_flags[mid_idx]:
@@ -524,131 +663,127 @@ class RailRouterService:
                 seg_r = seg_responses[k + 1]
                 if seg_l.status != "rail_snapped" or seg_r.status != "rail_snapped":
                     continue
-                join_hps = detect_hairpins(seg_l.coordinates[-3:] + seg_r.coordinates[:3])
-                if not join_hps:
-                    continue
-                try:
-                    async with sem:
-                        through_res = await self.route_segment(
-                            [resolved_coords[k], resolved_coords[k + 2]],
-                            profile=profile,
-                        )
-                    if through_res.status != "rail_snapped":
-                        continue
-                    proj_pt, proj_dist = project_onto_polyline(raw_coords[mid_idx], through_res.coordinates)
-                    if proj_dist > 1200.0:
-                        continue
-                    cand_l, cand_r = await asyncio.gather(
-                        _route_pair_at(k, resolved_coords[k], proj_pt),
-                        _route_pair_at(k + 1, proj_pt, resolved_coords[k + 2]),
-                    )
-                    if cand_l.status != "rail_snapped" or cand_r.status != "rail_snapped":
-                        continue
-                    old_hp = (
-                        len(join_hps)
-                        + len(detect_hairpins(seg_l.coordinates))
-                        + len(detect_hairpins(seg_r.coordinates))
-                    )
-                    new_join_hp = len(detect_hairpins(cand_l.coordinates[-3:] + cand_r.coordinates[:3]))
-                    new_hp = (
-                        new_join_hp
-                        + len(detect_hairpins(cand_l.coordinates))
-                        + len(detect_hairpins(cand_r.coordinates))
-                    )
-                    old_dist = seg_l.distance_m + seg_r.distance_m
-                    new_dist = cand_l.distance_m + cand_r.distance_m
-                    if new_hp < old_hp or (new_hp == old_hp and new_dist < old_dist * 0.995):
-                        resolved_coords[mid_idx] = proj_pt
-                        seg_responses[k] = cand_l
-                        seg_responses[k + 1] = cand_r
-                except Exception as exc:
-                    logger.debug("Phase 3a join pass failed at stop %d: %s", mid_idx, exc)
 
-            # Phase 3b: Hairpin-triggered yard offset probing for remaining in-segment hairpins
-            for k in range(n_valid - 1):
-                cur_res = seg_responses[k]
-                if cur_res.status != "rail_snapped":
-                    continue
-                hps = detect_hairpins(cur_res.coordinates)
-                if not hps:
-                    continue
-                hp_pt: Coord = (hps[0][1], hps[0][2])
-                d_start = haversine_m(hp_pt[0], hp_pt[1], resolved_coords[k][0], resolved_coords[k][1])
-                d_end = haversine_m(hp_pt[0], hp_pt[1], resolved_coords[k + 1][0], resolved_coords[k + 1][1])
-                target = k if d_start < d_end else k + 1
-                if min(d_start, d_end) > 25_000.0 or locked_flags[target]:
+                def _eval_station_pair(l_res: SegmentRouteResponse, r_res: SegmentRouteResponse, pt: Coord) -> tuple[int, float]:
+                    jr = count_station_join_reversals(l_res.coordinates, r_res.coordinates)
+                    nr = _near_revs(l_res.coordinates, pt) + _near_revs(r_res.coordinates, pt)
+                    return jr + nr, l_res.distance_m + r_res.distance_m
+
+                best_pt = resolved_coords[mid_idx]
+                best_l = seg_l
+                best_r = seg_r
+                best_rev, best_dist = _eval_station_pair(seg_l, seg_r, best_pt)
+                if best_rev == 0:
                     continue
 
-                base_pt = raw_coords[target]
-                cur_hp_count = len(hps)
-                cur_dist = cur_res.distance_m
+                tested_pts: list[Coord] = [best_pt]
 
-                neighbor_k: Optional[int] = None
-                if target == k and k > 0:
-                    neighbor_k = k - 1
-                elif target == k + 1 and k + 1 < n_valid - 1:
-                    neighbor_k = k + 1
-                orig_neighbor_hp = (
-                    len(detect_hairpins(seg_responses[neighbor_k].coordinates))
-                    if neighbor_k is not None
-                    else 0
-                )
-                orig_neighbor_dist = (
-                    seg_responses[neighbor_k].distance_m if neighbor_k is not None else 0.0
-                )
-
-                async def _try_offset(north_m: float, east_m: float):
-                    cand_pt = offset_coord(base_pt, north_m, east_m)
-                    try:
-                        if target == k:
-                            cand_res = await _route_pair_at(k, cand_pt, resolved_coords[k + 1])
-                        else:
-                            cand_res = await _route_pair_at(k, resolved_coords[k], cand_pt)
-                        if cand_res.status != "rail_snapped":
+                async def _eval_mid_candidates(cands: list[Coord]):
+                    nonlocal best_pt, best_l, best_r, best_rev, best_dist
+                    if not cands:
+                        return
+                    async def _one(pt: Coord):
+                        try:
+                            cl, cr = await asyncio.gather(
+                                _route_pair_at(k, resolved_coords[k], pt),
+                                _route_pair_at(k + 1, pt, resolved_coords[k + 2]),
+                            )
+                            if cl.status != "rail_snapped" or cr.status != "rail_snapped":
+                                return None
+                            rv, ds = _eval_station_pair(cl, cr, pt)
+                            return rv, ds, pt, cl, cr
+                        except Exception:
                             return None
-                        return cand_pt, cand_res, len(detect_hairpins(cand_res.coordinates))
+                    results = [x for x in await asyncio.gather(*[_one(c) for c in cands]) if x is not None]
+                    results.sort(key=lambda item: (item[0], item[1]))
+                    for rv, ds, pt, cl, cr in results:
+                        if rv < best_rev or (rv == best_rev and ds < best_dist * 0.995):
+                            best_rev, best_dist, best_pt, best_l, best_r = rv, ds, pt, cl, cr
+                            break
+
+                # Round 1: raw node, re-projection on resolved neighbors, and local 5 km through-pass
+                r1_raw: list[Coord] = [raw_coords[mid_idx]]
+
+                async def _proj_anchor(a_pt: Coord, b_pt: Coord) -> Optional[Coord]:
+                    try:
+                        async with sem:
+                            tr = await self.route_segment([a_pt, b_pt], profile=profile)
+                        if tr.status != "rail_snapped":
+                            return None
+                        pp, pd = project_onto_polyline(raw_coords[mid_idx], tr.coordinates)
+                        return pp if pd <= 1200.0 else None
                     except Exception:
                         return None
 
-                tries = [
-                    x
-                    for x in await asyncio.gather(*[_try_offset(nm, em) for nm, em in YARD_OFFSETS_M])
-                    if x is not None
-                ]
-                # Sort candidates by (hairpins, distance)
-                tries.sort(key=lambda item: (item[2], item[1].distance_m))
+                anchor_in = _point_at_dist_back(seg_l.coordinates, 5000.0)
+                anchor_out = _point_at_dist_fwd(seg_r.coordinates, 5000.0)
+                p_resolved, p_local = await asyncio.gather(
+                    _proj_anchor(resolved_coords[k], resolved_coords[k + 2]),
+                    _proj_anchor(anchor_in, anchor_out),
+                )
+                if p_resolved is not None:
+                    r1_raw.append(p_resolved)
+                if p_local is not None:
+                    r1_raw.append(p_local)
 
-                for cand_pt, cand_res, cand_hp in tries:
-                    improves_primary = cand_hp < cur_hp_count or (
-                        cand_hp == cur_hp_count and cand_res.distance_m < cur_dist * 0.995
-                    )
-                    if not improves_primary:
-                        continue
-                    if neighbor_k is not None:
-                        try:
-                            if neighbor_k == k - 1:
-                                n_res = await _route_pair_at(neighbor_k, resolved_coords[neighbor_k], cand_pt)
-                            else:
-                                n_res = await _route_pair_at(neighbor_k, cand_pt, resolved_coords[neighbor_k + 1])
-                        except Exception:
-                            continue
-                        if n_res.status != "rail_snapped":
-                            continue
-                        n_hp = len(detect_hairpins(n_res.coordinates))
-                        total_old_hp = cur_hp_count + orig_neighbor_hp
-                        total_new_hp = cand_hp + n_hp
-                        total_old_dist = cur_dist + orig_neighbor_dist
-                        total_new_dist = cand_res.distance_m + n_res.distance_m
-                        if total_new_hp < total_old_hp or (
-                            total_new_hp == total_old_hp and total_new_dist < total_old_dist * 0.995
-                        ):
-                            resolved_coords[target] = cand_pt
-                            seg_responses[k] = cand_res
-                            seg_responses[neighbor_k] = n_res
-                            break
-                    else:
+                r1_cands = _dedup_candidates(r1_raw, tested_pts)
+                tested_pts.extend(r1_cands)
+                await _eval_mid_candidates(r1_cands)
+
+                # Round 2: perpendicular track-axis yard sweep (only if reversal still remains!)
+                if best_rev > 0:
+                    tangent = _vec_local(_point_at_dist_back(best_l.coordinates, 200.0), best_l.coordinates[-1])
+                    r2_raw = _perpendicular_station_candidates(raw_coords[mid_idx], tangent, PERP_OFFSETS_M)
+                    r2_cands = _dedup_candidates(r2_raw, tested_pts)
+                    tested_pts.extend(r2_cands)
+                    await _eval_mid_candidates(r2_cands)
+
+                if best_pt != resolved_coords[mid_idx]:
+                    resolved_coords[mid_idx] = best_pt
+                    seg_responses[k] = best_l
+                    seg_responses[k + 1] = best_r
+
+            # Phase 3B: Audit & perpendicular yard sweep for unlocked terminus stops (0 and n_valid - 1)
+            for target, seg_idx in ((0, 0), (n_valid - 1, n_valid - 2)):
+                if locked_flags[target]:
+                    continue
+                cur_res = seg_responses[seg_idx]
+                if cur_res.status != "rail_snapped":
+                    continue
+                cur_rev = _near_revs(cur_res.coordinates, resolved_coords[target])
+                if cur_rev == 0:
+                    continue
+
+                if target == 0:
+                    tangent = _vec_local(cur_res.coordinates[0], _point_at_dist_fwd(cur_res.coordinates, 200.0))
+                else:
+                    tangent = _vec_local(_point_at_dist_back(cur_res.coordinates, 200.0), cur_res.coordinates[-1])
+
+                cand_pool = _dedup_candidates(
+                    [raw_coords[target]]
+                    + _perpendicular_station_candidates(raw_coords[target], tangent, PERP_OFFSETS_M)
+                    + [offset_coord(raw_coords[target], nm, em) for nm, em in ((120.0, 0.0), (-120.0, 0.0), (0.0, 120.0), (0.0, -120.0))],
+                    [resolved_coords[target]],
+                )
+
+                async def _try_term(cand_pt: Coord):
+                    try:
+                        if target == 0:
+                            cr = await _route_pair_at(0, cand_pt, resolved_coords[1])
+                        else:
+                            cr = await _route_pair_at(seg_idx, resolved_coords[seg_idx], cand_pt)
+                        if cr.status != "rail_snapped":
+                            return None
+                        return _near_revs(cr.coordinates, cand_pt), cr.distance_m, cand_pt, cr
+                    except Exception:
+                        return None
+
+                term_results = [x for x in await asyncio.gather(*[_try_term(c) for c in cand_pool]) if x is not None]
+                term_results.sort(key=lambda item: (item[0], item[1]))
+                for rv, ds, cand_pt, cr in term_results:
+                    if rv < cur_rev or (rv == cur_rev and ds < cur_res.distance_m * 0.995):
                         resolved_coords[target] = cand_pt
-                        seg_responses[k] = cand_res
+                        seg_responses[seg_idx] = cr
                         break
 
         optimized_stop_count = 0
@@ -656,6 +791,17 @@ class RailRouterService:
             snapped_stops[orig_idx] = resolved_coords[k]
             if haversine_m(raw_coords[k][0], raw_coords[k][1], resolved_coords[k][0], resolved_coords[k][1]) >= 5.0:
                 optimized_stop_count += 1
+
+        remaining_reversal_count = sum(
+            len(detect_segment_reversals(sr.coordinates))
+            for sr in seg_responses
+            if sr.status == "rail_snapped"
+        )
+        for k in range(len(seg_responses) - 1):
+            if seg_responses[k].status == "rail_snapped" and seg_responses[k + 1].status == "rail_snapped":
+                remaining_reversal_count += count_station_join_reversals(
+                    seg_responses[k].coordinates, seg_responses[k + 1].coordinates
+                )
 
         segments = [_make_seg_result(k, seg_responses[k]) for k in range(n_valid - 1)]
         total_distance_m = sum(seg.distance_m for seg in segments)
@@ -666,4 +812,5 @@ class RailRouterService:
             segments=segments,
             snapped_stops=snapped_stops,
             optimized_stop_count=optimized_stop_count,
+            remaining_reversal_count=remaining_reversal_count,
         )

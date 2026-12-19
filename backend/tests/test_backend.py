@@ -19,7 +19,9 @@ from app.main import app
 from app.models import ExportRequest, ExportSegmentInput, ExportTrackInput, TrainRouteStopInput
 from app.services.rail_router import (
     RailRouterService,
+    count_station_join_reversals,
     detect_hairpins,
+    detect_segment_reversals,
     offset_coord,
     project_onto_polyline,
 )
@@ -385,6 +387,72 @@ class TrainAndRouterTests(unittest.TestCase):
         self.assertEqual(res.optimized_stop_count, 1)
         self.assertEqual(len(detect_hairpins(res.segments[0].coordinates)), 0)
         self.assertAlmostEqual(res.segments[0].distance_m, 74_900.0, places=1)
+        self.assertEqual(res.remaining_reversal_count, 0)
+
+    def test_detect_segment_reversals_catches_smooth_curved_uturn(self):
+        # Smooth multi-vertex 180-deg curved U-turn spanning ~500m (each vertex only turns ~30 deg!)
+        curve = []
+        base_lat, base_lon = 31.8000, 117.2000
+        # Go east 500m
+        for k in range(6):
+            curve.append(offset_coord((base_lat, base_lon), 0.0, k * 100.0))
+        # Semicircle radius 120m curving north then back west (6 steps, 30 deg each!)
+        import math
+        for k in range(1, 7):
+            ang = -math.pi / 2 + k * (math.pi / 6)
+            curve.append(offset_coord((base_lat, base_lon), 120.0 + 120.0 * math.sin(ang), 500.0 + 120.0 * math.cos(ang)))
+        # Go west 500m
+        for k in range(1, 6):
+            curve.append(offset_coord((base_lat, base_lon), 240.0, 500.0 - k * 100.0))
+
+        # Micro detector misses smooth 30-deg steps; multi-scale detector catches it!
+        self.assertEqual(detect_hairpins(curve), [])
+        revs = detect_segment_reversals(curve)
+        self.assertGreaterEqual(len(revs), 1)
+
+    def test_count_station_join_reversals_catches_stem_overlap(self):
+        s0 = (30.8000, 120.0000)
+        s_mid = (30.2935, 120.2082)
+        s_stem = offset_coord(s_mid, 300.0, -200.0)
+        seg_in = [s0, s_stem, offset_coord(s_mid, 120.0, -80.0), s_mid]
+        seg_out = [s_mid, offset_coord(s_mid, 120.0, -80.0), s_stem, (29.7300, 120.1800)]
+        self.assertGreaterEqual(count_station_join_reversals(seg_in, seg_out), 2)
+
+    def test_post_routing_perp_sweep_fixes_bypassed_station_join_reversal(self):
+        router = RailRouterService()
+        a = TrainRouteStopInput(station_no="01", station_name="湖州", lat=30.8651, lon=120.0176)
+        mid_raw = (30.2935, 120.2082)
+        mid = TrainRouteStopInput(station_no="02", station_name="杭州东", lat=mid_raw[0], lon=mid_raw[1])
+        b = TrainRouteStopInput(station_no="03", station_name="诸暨", lat=29.7297, lon=120.1805)
+
+        async def fake_orr(points, profile):
+            p0, p1 = points[0], points[-1]
+            # Direct A -> B bypasses mid (> 5 km away), so Phase 1 skips it!
+            if haversine_m(p0[0], p0[1], a.lat, a.lon) < 50 and haversine_m(p1[0], p1[1], b.lat, b.lon) < 50:
+                return [p0, (30.2935, 120.0500), p1], 140_000.0
+            # Local 5km anchor bypass also stays far (> 1200m)
+            if haversine_m(p0[0], p0[1], p1[0], p1[1]) < 15_000:
+                return [p0, offset_coord(mid_raw, 1800.0, 0.0), p1], 10_000.0
+
+            # Endpoint tested at mid
+            is_left = haversine_m(p0[0], p0[1], a.lat, a.lon) < 50
+            cand = p1 if is_left else p0
+            # East/south shift >= 100m from mid_raw yields clean through-track!
+            d_from_raw = haversine_m(cand[0], cand[1], mid_raw[0], mid_raw[1])
+            east_m = (cand[1] - mid_raw[1]) * 111319.49 * 0.863
+            if d_from_raw >= 100.0 and east_m > 60.0:
+                return [p0, p1], 71_500.0
+            # Original mid_raw causes a mirror-image throat reversal (approaches & departs via NW stem)
+            stem = offset_coord(mid_raw, 300.0, -200.0)
+            if is_left:
+                return [p0, stem, cand], 69_000.0
+            return [cand, stem, p1], 86_000.0
+
+        router._call_orr = AsyncMock(side_effect=fake_orr)  # type: ignore[method-assign]
+        res = asyncio.run(router.route_train([a, mid, b], profile="all_tracks_1435"))
+        self.assertEqual(res.remaining_reversal_count, 0)
+        self.assertEqual(res.optimized_stop_count, 1)
+        self.assertLess(res.total_distance_m, 145_000.0)
 
 
 if __name__ == "__main__":

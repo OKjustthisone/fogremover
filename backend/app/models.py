@@ -122,6 +122,7 @@ class TrainRouteResponse(BaseModel):
     segments: list[TrainSegmentResult]
     snapped_stops: list[Optional[Coord]] = Field(default_factory=list)
     optimized_stop_count: int = 0
+    remaining_reversal_count: int = 0
 
 
 class ExportSegmentInput(BaseModel):
