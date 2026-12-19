@@ -1,8 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Train,
-  Plane,
-  Ship,
   Search,
   Plus,
   Trash2,
@@ -19,12 +16,14 @@ import {
   Clock,
 } from 'lucide-react';
 import { searchStations } from '../api';
+import { TransportHeader } from './TransportHeader';
 import {
   BatchItemState,
   ProfilePreference,
   RouteProfile,
   StationResult,
   TrainCandidate,
+  TransportType,
   PROFILE_LABELS,
   PROFILE_PREFERENCE_LABELS,
 } from '../types';
@@ -32,6 +31,8 @@ import {
 export type SearchMode = 'train' | 'batch' | 'manual';
 
 interface TrainSearchPanelProps {
+  activeTransport: TransportType;
+  onTransportChange: (next: TransportType) => void;
   mode: SearchMode;
   onModeChange: (mode: SearchMode) => void;
   date: string;
@@ -80,6 +81,8 @@ G1317 合肥南 苏州南
 Z21 北京西 拉萨`;
 
 export const TrainSearchPanel: React.FC<TrainSearchPanelProps> = ({
+  activeTransport,
+  onTransportChange,
   mode,
   onModeChange,
   date,
@@ -180,54 +183,7 @@ export const TrainSearchPanel: React.FC<TrainSearchPanelProps> = ({
 
   return (
     <section className="panel" aria-labelledby="search-panel-title">
-      <div className="brand-header">
-        <div className="brand-title-row">
-          <span className="brand-badge" aria-hidden="true">
-            <Route size={18} />
-          </span>
-          <div>
-            <h1 id="search-panel-title" className="brand-title">
-              FogRemover
-            </h1>
-            <p className="brand-subtitle">世界迷雾 · 铁路轨迹模拟器</p>
-          </div>
-        </div>
-        <div className="transport-tabs" role="tablist" aria-label="交通工具类型">
-          <button
-            type="button"
-            role="tab"
-            aria-selected="true"
-            className="transport-tab active"
-          >
-            <Train size={15} />
-            <span>火车</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected="false"
-            disabled
-            className="transport-tab disabled"
-            title="下一阶段支持航班大圆航线与航迹清洗"
-          >
-            <Plane size={15} />
-            <span>飞机</span>
-            <span className="soon-tag">即将</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected="false"
-            disabled
-            className="transport-tab disabled"
-            title="下一阶段支持海运/渡轮避陆航线"
-          >
-            <Ship size={15} />
-            <span>轮船</span>
-            <span className="soon-tag">即将</span>
-          </button>
-        </div>
-      </div>
+      <TransportHeader transport={activeTransport} onTransportChange={onTransportChange} />
 
       <div className="mode-switch three" role="tablist" aria-label="构建方式">
         <button

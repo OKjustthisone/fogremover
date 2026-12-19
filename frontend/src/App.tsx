@@ -2,23 +2,34 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   downloadTrackFile,
   fetchTrainStops,
+  parseFlightTrackFile,
   previewExport,
+  routeFlight,
+  routeFlightSegment,
   routeSegment,
   routeTrain,
+  searchAirports,
+  searchFlight,
   searchTrains,
 } from './api';
 import { ExportPanel } from './components/ExportPanel';
+import { FlightLegPanel } from './components/FlightLegPanel';
+import { FlightSearchMode, FlightSearchPanel } from './components/FlightSearchPanel';
 import { MapView } from './components/MapView';
 import { StopListPanel } from './components/StopListPanel';
 import { SearchMode, TrainSearchPanel } from './components/TrainSearchPanel';
 import { TripBasketPanel } from './components/TripBasketPanel';
 import {
+  AirportResult,
   BatchItemState,
   Coord,
   ExportFormat,
   ExportPreviewResponse,
   ExportRequest,
   ExportTrackInput,
+  FlightBatchItemState,
+  FlightCandidate,
+  FlightProfile,
   LEG_COLORS,
   PROFILE_LABELS,
   ProfilePreference,
@@ -28,9 +39,11 @@ import {
   StationResult,
   StopInfo,
   TrainCandidate,
+  TransportType,
   TripLeg,
 } from './types';
 import { parseBatchLines } from './utils/batchParser';
+import { parseFlightBatchLines } from './utils/flightBatchParser';
 
 const STORAGE_KEY = 'fogremover_trip_legs_v1';
 
@@ -145,16 +158,70 @@ function buildDefaultTrackNameForLegs(legs: TripLeg[], fallbackDate: string): st
           s.coordinates.length >= 2,
       ),
   );
-  if (visible.length === 0) return `铁路轨迹 ${fallbackDate}`;
+  if (visible.length === 0) return `轨迹导出 ${fallbackDate}`;
   if (visible.length === 1) {
     const l = visible[0];
+    if (l.transport === 'flight') {
+      const fromAp = l.stops[l.boardingIndex];
+      const toAp = l.stops[l.alightingIndex];
+      const fromTag = fromAp?.iata || fromAp?.station_name || '';
+      const toTag = toAp?.iata || toAp?.station_name || '';
+      const prefix = l.trainCode ? `${l.trainCode} ` : '';
+      if (fromTag && toTag) return `${prefix}${fromTag}-${toTag} ${l.date}`.trim();
+      return `${l.title} ${l.date}`.trim();
+    }
     const fromName = l.stops[l.boardingIndex]?.station_name || '';
     const toName = l.stops[l.alightingIndex]?.station_name || '';
     const prefix = l.trainCode ? `${l.trainCode} ` : '';
     if (fromName && toName) return `${prefix}${fromName}-${toName} ${l.date}`.trim();
     return `${l.title} ${l.date}`.trim();
   }
+  const hasTrain = visible.some((l) => l.transport === 'train');
+  const hasFlight = visible.some((l) => l.transport === 'flight');
+  if (hasTrain && hasFlight) return `总行程_${visible.length}程_${fallbackDate}`;
+  if (hasFlight) return `航班总图_${visible.length}程_${fallbackDate}`;
   return `铁路总图_${visible.length}趟_${fallbackDate}`;
+}
+
+function airportToStopInfo(ap: AirportResult, idx: number): StopInfo {
+  return {
+    station_no: String(idx + 1).padStart(2, '0'),
+    station_name: ap.display_name || ap.name_zh || ap.name_en || ap.iata,
+    arrive_time: '----',
+    start_time: '----',
+    stopover_time: '----',
+    day_offset: 0,
+    lat: ap.lat,
+    lon: ap.lon,
+    telecode: null,
+    coord_source: 'cn_stations',
+    iata: ap.iata,
+    icao: ap.icao,
+    city: ap.city_zh || ap.city_en,
+    country: ap.country,
+  };
+}
+
+function buildFlightLegTitle(
+  flightCode: string,
+  stops: StopInfo[],
+  boardingIndex: number,
+  alightingIndex: number,
+): string {
+  const from = stops[boardingIndex];
+  const to = stops[alightingIndex];
+  const fLabel = from?.iata || from?.station_name || '';
+  const tLabel = to?.iata || to?.station_name || '';
+  if (flightCode && fLabel && tLabel) return `${flightCode} ${fLabel}→${tLabel}`;
+  if (fLabel && tLabel) return `${fLabel}→${tLabel}`;
+  return flightCode || '自建航线';
+}
+
+function isInternationalStops(stops: StopInfo[]): boolean {
+  const countries = new Set(
+    stops.map((s) => (s.country || '').trim().toUpperCase()).filter(Boolean),
+  );
+  return countries.size > 1;
 }
 
 function speedForProfile(profile: RouteProfile): number {
@@ -183,6 +250,7 @@ function loadLegsFromStorage(): TripLeg[] {
       .filter((l): l is TripLeg => l && typeof l.id === 'string' && Array.isArray(l.stops) && Array.isArray(l.segments))
       .map((l, idx) => ({
         ...l,
+        transport: l.transport === 'flight' ? 'flight' : 'train',
         color: l.color || LEG_COLORS[idx % LEG_COLORS.length],
         visible: l.visible !== false,
         segments: l.segments.map((s) => ({ ...s, routing: false })),
@@ -199,7 +267,17 @@ export default function App() {
     initialLegsRef.current = loadLegsFromStorage();
   }
 
+  const [activeTransport, setActiveTransport] = useState<TransportType>(() => {
+    const list = initialLegsRef.current || [];
+    return list.length > 0 && list[0].transport === 'flight' ? 'flight' : 'train';
+  });
   const [mode, setMode] = useState<SearchMode>('train');
+  const [flightMode, setFlightMode] = useState<FlightSearchMode>('flight');
+  const [flightProfile, setFlightProfile] = useState<FlightProfile>('great_circle_smooth');
+  const [flightNotFound, setFlightNotFound] = useState(false);
+  const [flightBatchItems, setFlightBatchItems] = useState<FlightBatchItemState[]>([]);
+  const [flightBatchRunning, setFlightBatchRunning] = useState(false);
+
   const [date, setDate] = useState<string>(todayIso());
   const [profilePreference, setProfilePreference] = useState<ProfilePreference>('auto');
 
@@ -233,6 +311,7 @@ export default function App() {
   const [trackNameDirty, setTrackNameDirty] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('gpx');
   const [maxGapMeters, setMaxGapMeters] = useState(300);
+  const [maxGapDirty, setMaxGapDirty] = useState(false);
   const [includeTimestamps, setIncludeTimestamps] = useState(true);
   const [preview, setPreview] = useState<ExportPreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -276,6 +355,20 @@ export default function App() {
     }, 400);
     return () => window.clearTimeout(timer);
   }, [legs]);
+
+  // Auto-tune interpolation spacing when long-haul flights are visible (unless user overrode)
+  useEffect(() => {
+    if (maxGapDirty) return;
+    const hasLongFlight = legs.some((l) => {
+      if (!l.visible || l.transport !== 'flight') return false;
+      const distM = l.segments
+        .filter((s) => s.from_index >= l.boardingIndex && s.to_index <= l.alightingIndex)
+        .reduce((acc, s) => acc + s.distance_m, 0);
+      return distM > 3_000_000;
+    });
+    const targetGap = hasLongFlight ? 1000 : 300;
+    setMaxGapMeters((prev) => (prev === targetGap ? prev : targetGap));
+  }, [legs, maxGapDirty]);
 
   // Keep default export filename synced unless user edited it manually
   useEffect(() => {
@@ -387,6 +480,7 @@ export default function App() {
 
       const leg: TripLeg = {
         id: opts.existingId || makeId('leg'),
+        transport: 'train',
         title: buildLegTitle(stopRes.train_code, syncedStops, bIdx, aIdx),
         trainCode: stopRes.train_code,
         trainNo: stopRes.train_no,
@@ -693,6 +787,7 @@ export default function App() {
 
       const leg: TripLeg = {
         id: makeId('leg'),
+        transport: 'train',
         title: buildLegTitle('', syncedStops, 0, syncedStops.length - 1),
         trainCode: '',
         trainNo: null,
@@ -740,6 +835,472 @@ export default function App() {
     }
   }, [manualDraftStops, profilePreference, date, nextColor]);
 
+  const buildFlightLegFromAirports = useCallback(
+    async (opts: {
+      airports: AirportResult[];
+      flightCode: string;
+      airlineName?: string;
+      date: string;
+      profile: FlightProfile;
+      flightCandidates?: FlightCandidate[];
+      isInternational?: boolean;
+      noticeMessage?: string | null;
+      color?: string;
+      existingId?: string;
+    }): Promise<{ leg: TripLeg; totalKm: number; dateline: boolean }> => {
+      const stopInfos = opts.airports.map((ap, i) => airportToStopInfo(ap, i));
+      const res = await routeFlight(
+        opts.airports.map((ap) => ({
+          iata: ap.iata,
+          icao: ap.icao,
+          name: ap.display_name,
+          city: ap.city_zh || ap.city_en,
+          country: ap.country,
+          lat: ap.lat,
+          lon: ap.lon,
+        })),
+        opts.profile,
+      );
+
+      const segStates: SegmentState[] = res.segments.map((s) => ({
+        id: s.id,
+        from_index: s.from_index,
+        to_index: s.to_index,
+        from_name: s.from_name,
+        to_name: s.to_name,
+        from_iata: s.from_iata,
+        to_iata: s.to_iata,
+        coordinates: s.coordinates,
+        distance_m: s.distance_m,
+        estimated_minutes: s.estimated_minutes,
+        profile: 'manual',
+        actual_profile: 'manual',
+        flightProfile: s.profile,
+        status: s.status,
+        crosses_antimeridian: s.crosses_antimeridian,
+        warning: s.crosses_antimeridian
+          ? '航线跨越国际日期变更线（±180°），导出时将自动切片保护。'
+          : s.warning,
+        viaPoints: [],
+        routing: false,
+      }));
+
+      const leg: TripLeg = {
+        id: opts.existingId || makeId('fleg'),
+        transport: 'flight',
+        title: buildFlightLegTitle(opts.flightCode, stopInfos, 0, stopInfos.length - 1),
+        trainCode: opts.flightCode,
+        trainNo: null,
+        date: opts.date,
+        matchedDate: opts.date,
+        color: opts.color || nextColor(),
+        visible: true,
+        profilePreference: 'auto',
+        trainSuggestedProfile: 'manual',
+        stops: stopInfos,
+        segments: segStates,
+        boardingIndex: 0,
+        alightingIndex: stopInfos.length - 1,
+        candidates: [],
+        noticeMessage: opts.noticeMessage || null,
+        initialSnapshot: cloneSnapshot(stopInfos, segStates),
+        airlineName: opts.airlineName || null,
+        flightProfile: opts.profile,
+        flightCandidates: opts.flightCandidates || [],
+        isInternational: opts.isInternational ?? isInternationalStops(stopInfos),
+        crossesAntimeridian: res.crosses_antimeridian,
+      };
+
+      return {
+        leg,
+        totalKm: res.total_distance_m / 1000,
+        dateline: res.crosses_antimeridian,
+      };
+    },
+    [nextColor],
+  );
+
+  const handleSearchFlight = useCallback(
+    async (flightNo: string, reqDate: string) => {
+      setLoading(true);
+      setErrorMessage(null);
+      setNoticeMessage(null);
+      setFlightNotFound(false);
+      setLastDownloadedFile(null);
+      setStatusMessage(`正在查询航班「${flightNo}」…`);
+      try {
+        const res = await searchFlight(flightNo);
+        if (res.candidates.length === 0) {
+          setStatusMessage(null);
+          setFlightNotFound(true);
+          setNoticeMessage(
+            res.notice || `未查到航班「${flightNo}」，可切换至「起降机场」手动绘制。`,
+          );
+          return;
+        }
+
+        const cand = res.candidates[0];
+        const built = await buildFlightLegFromAirports({
+          airports: cand.stops,
+          flightCode: cand.flight_code,
+          airlineName: cand.airline_name || res.airline_name,
+          date: reqDate,
+          profile: flightProfile === 'recorded' ? 'great_circle_smooth' : flightProfile,
+          flightCandidates: res.candidates,
+          isInternational: cand.is_international,
+          noticeMessage: res.notice,
+        });
+
+        setLegs((prev) => [...prev, built.leg]);
+        setActiveLegId(built.leg.id);
+        setPast([]);
+        setFuture([]);
+        setPickingStopIndex(null);
+        setTrackNameDirty(false);
+        setFitScope('active');
+        setFitVersion((v) => v + 1);
+        setNoticeMessage(res.notice);
+        setStatusMessage(
+          `已加入总图：${built.leg.title}（${built.totalKm.toFixed(0)} km${built.dateline ? '，跨日界线已自动适配' : ''}）`,
+        );
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : '航班查询失败');
+        setStatusMessage(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [buildFlightLegFromAirports, flightProfile],
+  );
+
+  const handleSelectFlightCandidate = useCallback(
+    async (candidate: FlightCandidate) => {
+      const current = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      if (!current || current.transport !== 'flight') return;
+      setLoading(true);
+      setErrorMessage(null);
+      try {
+        const built = await buildFlightLegFromAirports({
+          airports: candidate.stops,
+          flightCode: candidate.flight_code,
+          airlineName: candidate.airline_name,
+          date: current.date,
+          profile: current.flightProfile || 'great_circle_smooth',
+          flightCandidates: current.flightCandidates,
+          isInternational: candidate.is_international,
+          noticeMessage: current.noticeMessage,
+          color: current.color,
+          existingId: current.id,
+        });
+        setLegs((prev) => prev.map((l) => (l.id === current.id ? built.leg : l)));
+        setPast([]);
+        setFuture([]);
+        setTrackNameDirty(false);
+        setFitScope('active');
+        setFitVersion((v) => v + 1);
+        setStatusMessage(`已切换至航路：${built.leg.title}（${built.totalKm.toFixed(0)} km）`);
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : '切换航路失败');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [buildFlightLegFromAirports],
+  );
+
+  const handleBuildAirportFlight = useCallback(
+    async (
+      airports: AirportResult[],
+      flightCode: string,
+      reqDate: string,
+      profile: FlightProfile,
+    ) => {
+      if (airports.length < 2) return;
+      setLoading(true);
+      setErrorMessage(null);
+      setNoticeMessage(null);
+      setFlightNotFound(false);
+      setLastDownloadedFile(null);
+      setStatusMessage('正在生成大圆航线…');
+      try {
+        const built = await buildFlightLegFromAirports({
+          airports,
+          flightCode,
+          date: reqDate,
+          profile: profile === 'recorded' ? 'great_circle_smooth' : profile,
+        });
+        setLegs((prev) => [...prev, built.leg]);
+        setActiveLegId(built.leg.id);
+        setPast([]);
+        setFuture([]);
+        setPickingStopIndex(null);
+        setTrackNameDirty(false);
+        setFitScope('active');
+        setFitVersion((v) => v + 1);
+        setStatusMessage(
+          `已加入航线：${built.leg.title}（${built.totalKm.toFixed(0)} km${built.dateline ? '，跨日界线已自动适配' : ''}）`,
+        );
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : '航线生成失败');
+        setStatusMessage(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [buildFlightLegFromAirports],
+  );
+
+  const processOneFlightBatchItem = useCallback(
+    async (item: FlightBatchItemState): Promise<string | null> => {
+      setFlightBatchItems((prev) =>
+        prev.map((x) => (x.id === item.id ? { ...x, status: 'loading', message: '解析中…' } : x)),
+      );
+      try {
+        let airports: AirportResult[] = [];
+        let flightCode = item.flightCode;
+        let airlineName: string | undefined;
+        let cands: FlightCandidate[] = [];
+        let isIntl: boolean | undefined;
+
+        if (item.airports.length >= 2) {
+          const resolved: AirportResult[] = [];
+          for (const tok of item.airports) {
+            const hits = await searchAirports(tok, 5);
+            if (hits.length === 0) {
+              throw new Error(`未找到机场「${tok}」`);
+            }
+            resolved.push(hits[0]);
+          }
+          airports = resolved;
+        } else if (item.flightCode) {
+          const res = await searchFlight(item.flightCode);
+          if (res.candidates.length === 0) {
+            throw new Error(`航路库未收录 ${item.flightCode}`);
+          }
+          const cand = res.candidates[0];
+          airports = cand.stops;
+          flightCode = cand.flight_code;
+          airlineName = cand.airline_name || res.airline_name;
+          cands = res.candidates;
+          isIntl = cand.is_international;
+        } else {
+          throw new Error('请填写航班号或至少 2 个机场');
+        }
+
+        const built = await buildFlightLegFromAirports({
+          airports,
+          flightCode,
+          airlineName,
+          date: item.date,
+          profile: flightProfile === 'recorded' ? 'great_circle_smooth' : flightProfile,
+          flightCandidates: cands,
+          isInternational: isIntl,
+        });
+
+        setLegs((prev) => [...prev, built.leg]);
+        setFlightBatchItems((prev) =>
+          prev.map((x) =>
+            x.id === item.id
+              ? {
+                  ...x,
+                  status: 'done',
+                  legId: built.leg.id,
+                  message: `${built.leg.title} · ${built.totalKm.toFixed(0)} km`,
+                }
+              : x,
+          ),
+        );
+        return built.leg.id;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '解析失败';
+        setFlightBatchItems((prev) =>
+          prev.map((x) => (x.id === item.id ? { ...x, status: 'error', message: msg } : x)),
+        );
+        return null;
+      }
+    },
+    [buildFlightLegFromAirports, flightProfile],
+  );
+
+  const handleFlightBatchImport = useCallback(
+    async (rawText: string) => {
+      const parsed = parseFlightBatchLines(rawText, date);
+      if (parsed.length === 0) {
+        setErrorMessage('未解析出有效航班或机场对，请检查输入格式。');
+        return;
+      }
+      const items: FlightBatchItemState[] = parsed.map((p) => ({
+        id: makeId('fbatch'),
+        rawLine: p.rawLine,
+        flightCode: p.flightCode,
+        airports: p.airports,
+        date: p.date,
+        status: 'pending',
+      }));
+      setFlightBatchItems(items);
+      setFlightBatchRunning(true);
+      setErrorMessage(null);
+      setNoticeMessage(null);
+      setLastDownloadedFile(null);
+      setStatusMessage(`正在批量解析 ${items.length} 条航线（2 路并发）…`);
+
+      let cursor = 0;
+      const createdIds: string[] = [];
+      const worker = async () => {
+        while (cursor < items.length) {
+          const idx = cursor++;
+          const id = await processOneFlightBatchItem(items[idx]);
+          if (id) createdIds.push(id);
+        }
+      };
+
+      await Promise.all([worker(), worker()]);
+      setFlightBatchRunning(false);
+      setTrackNameDirty(false);
+
+      if (createdIds.length > 0) {
+        if (!activeLegIdRef.current) setActiveLegId(createdIds[0]);
+        setFitScope('all');
+        setFitVersion((v) => v + 1);
+      }
+
+      const failCount = items.length - createdIds.length;
+      setStatusMessage(
+        `航班批量处理完成：成功 ${createdIds.length}/${items.length} 条${failCount > 0 ? `，失败 ${failCount} 条（可重试）` : ''}。`,
+      );
+    },
+    [date, processOneFlightBatchItem],
+  );
+
+  const handleRetryFlightBatchItem = useCallback(
+    async (itemId: string) => {
+      const item = flightBatchItems.find((x) => x.id === itemId);
+      if (!item) return;
+      setFlightBatchRunning(true);
+      const id = await processOneFlightBatchItem(item);
+      setFlightBatchRunning(false);
+      if (id) {
+        if (!activeLegIdRef.current) setActiveLegId(id);
+        setFitScope('all');
+        setFitVersion((v) => v + 1);
+      }
+    },
+    [flightBatchItems, processOneFlightBatchItem],
+  );
+
+  const handleImportFlightTrackFile = useCallback(
+    async (file: File, reqDate: string) => {
+      setLoading(true);
+      setErrorMessage(null);
+      setNoticeMessage(null);
+      setLastDownloadedFile(null);
+      setStatusMessage(`正在解析航迹文件 ${file.name}…`);
+      try {
+        const text = await file.text();
+        const res = await parseFlightTrackFile(file.name, text);
+        const startStop: StopInfo = res.origin_airport
+          ? airportToStopInfo(res.origin_airport, 0)
+          : {
+              station_no: '01',
+              station_name: '起点',
+              arrive_time: '----',
+              start_time: '----',
+              stopover_time: '----',
+              day_offset: 0,
+              lat: res.coordinates[0][0],
+              lon: res.coordinates[0][1],
+              telecode: null,
+              coord_source: 'manual',
+            };
+        const endCoord = res.coordinates[res.coordinates.length - 1];
+        const endStop: StopInfo = res.destination_airport
+          ? airportToStopInfo(res.destination_airport, 1)
+          : {
+              station_no: '02',
+              station_name: '终点',
+              arrive_time: '----',
+              start_time: '----',
+              stopover_time: '----',
+              day_offset: 0,
+              lat: endCoord[0],
+              lon: endCoord[1],
+              telecode: null,
+              coord_source: 'manual',
+            };
+
+        const stops = [startStop, endStop];
+        const baseName = file.name.replace(/\.[^.]+$/, '');
+        const seg: SegmentState = {
+          id: 'fseg-rec-0',
+          from_index: 0,
+          to_index: 1,
+          from_name: startStop.station_name,
+          to_name: endStop.station_name,
+          from_iata: startStop.iata,
+          to_iata: endStop.iata,
+          coordinates: res.coordinates,
+          distance_m: res.distance_m,
+          estimated_minutes: res.estimated_minutes,
+          profile: 'manual',
+          actual_profile: 'manual',
+          flightProfile: 'recorded',
+          status: 'recorded',
+          crosses_antimeridian: res.crosses_antimeridian,
+          warning: res.warning,
+          viaPoints: [],
+          routing: false,
+        };
+
+        const title =
+          startStop.iata && endStop.iata
+            ? `${baseName} ${startStop.iata}→${endStop.iata}`
+            : baseName;
+
+        const leg: TripLeg = {
+          id: makeId('fleg'),
+          transport: 'flight',
+          title,
+          trainCode: baseName,
+          trainNo: null,
+          date: reqDate,
+          matchedDate: reqDate,
+          color: nextColor(),
+          visible: true,
+          profilePreference: 'auto',
+          trainSuggestedProfile: 'manual',
+          stops,
+          segments: [seg],
+          boardingIndex: 0,
+          alightingIndex: 1,
+          candidates: [],
+          noticeMessage: res.warning,
+          initialSnapshot: cloneSnapshot(stops, [seg]),
+          flightProfile: 'recorded',
+          isInternational: isInternationalStops(stops),
+          crossesAntimeridian: res.crosses_antimeridian,
+        };
+
+        setLegs((prev) => [...prev, leg]);
+        setActiveLegId(leg.id);
+        setPast([]);
+        setFuture([]);
+        setTrackNameDirty(false);
+        setFitScope('active');
+        setFitVersion((v) => v + 1);
+        setNoticeMessage(res.warning);
+        setStatusMessage(
+          `已导入实飞航迹（${res.detected_format.toUpperCase()}）：${res.cleaned_point_count} 点，${(res.distance_m / 1000).toFixed(0)} km`,
+        );
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : '导入航迹失败');
+        setStatusMessage(null);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [nextColor],
+  );
+
   const rerouteOneSegment = useCallback(
     async (
       legId: string,
@@ -747,6 +1308,7 @@ export default function App() {
       viaPoints: Coord[],
       profile: RouteProfile,
       customStops?: StopInfo[],
+      flightProfileOverride?: FlightProfile,
     ) => {
       const leg = legsRef.current.find((l) => l.id === legId);
       if (!leg) return;
@@ -777,6 +1339,65 @@ export default function App() {
             : l,
         ),
       );
+
+      if (leg.transport === 'flight') {
+        const effFProf: FlightProfile =
+          flightProfileOverride ||
+          (seg.flightProfile === 'recorded' && viaPoints.length > 0
+            ? 'great_circle_smooth'
+            : seg.flightProfile || leg.flightProfile || 'great_circle_smooth');
+        try {
+          const res = await routeFlightSegment(points, effFProf);
+          if (segReqTokensRef.current.get(tokenKey) !== token) return;
+          setLegs((prev) =>
+            prev.map((l) => {
+              if (l.id !== legId) return l;
+              const nextSegs = l.segments.map((s) =>
+                s.id === segId
+                  ? {
+                      ...s,
+                      viaPoints,
+                      flightProfile: res.actual_profile,
+                      coordinates: res.coordinates,
+                      distance_m: res.distance_m,
+                      estimated_minutes: res.estimated_minutes,
+                      status: res.status,
+                      crosses_antimeridian: res.crosses_antimeridian,
+                      warning: res.warning,
+                      routing: false,
+                    }
+                  : s,
+              );
+              return {
+                ...l,
+                segments: nextSegs,
+                crossesAntimeridian: nextSegs.some((s) => s.crosses_antimeridian),
+              };
+            }),
+          );
+        } catch (err) {
+          if (segReqTokensRef.current.get(tokenKey) !== token) return;
+          setLegs((prev) =>
+            prev.map((l) =>
+              l.id === legId
+                ? {
+                    ...l,
+                    segments: l.segments.map((s) =>
+                      s.id === segId
+                        ? {
+                            ...s,
+                            routing: false,
+                            warning: err instanceof Error ? err.message : '航段重算失败',
+                          }
+                        : s,
+                    ),
+                  }
+                : l,
+            ),
+          );
+        }
+        return;
+      }
 
       try {
         const res = await routeSegment(points, profile, durationMinutes);
@@ -829,6 +1450,40 @@ export default function App() {
       }
     },
     [],
+  );
+
+  const handleFlightProfileChange = useCallback(
+    async (nextProfile: FlightProfile) => {
+      setFlightProfile(nextProfile);
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      if (!leg || leg.transport !== 'flight') return;
+      const editable = leg.segments.filter(
+        (s) =>
+          s.flightProfile !== 'recorded' &&
+          s.from_index >= leg.boardingIndex &&
+          s.to_index <= leg.alightingIndex,
+      );
+      if (editable.length === 0) return;
+      pushHistory();
+      updateActiveLeg((l) => ({ ...l, flightProfile: nextProfile }));
+      await Promise.all(
+        editable.map((seg) =>
+          rerouteOneSegment(leg.id, seg.id, seg.viaPoints, seg.profile, undefined, nextProfile),
+        ),
+      );
+    },
+    [pushHistory, updateActiveLeg, rerouteOneSegment],
+  );
+
+  const handleFlightSegmentProfileChange = useCallback(
+    (segId: string, profile: FlightProfile) => {
+      const leg = legsRef.current.find((l) => l.id === activeLegIdRef.current);
+      const seg = leg?.segments.find((s) => s.id === segId);
+      if (!leg || !seg || leg.transport !== 'flight') return;
+      pushHistory();
+      rerouteOneSegment(leg.id, segId, seg.viaPoints, seg.profile, undefined, profile);
+    },
+    [pushHistory, rerouteOneSegment],
   );
 
   const ensureSegmentsForRange = useCallback(
@@ -1154,9 +1809,17 @@ export default function App() {
         ...l,
         boardingIndex: idx,
         alightingIndex: nextAlight,
-        title: buildLegTitle(l.trainCode, l.stops, idx, nextAlight),
+        title:
+          l.transport === 'flight'
+            ? buildFlightLegTitle(l.trainCode, l.stops, idx, nextAlight)
+            : buildLegTitle(l.trainCode, l.stops, idx, nextAlight),
       }));
-      ensureSegmentsForRange(leg.id, idx, nextAlight);
+      if (leg.transport === 'train') {
+        ensureSegmentsForRange(leg.id, idx, nextAlight);
+      } else {
+        setFitScope('active');
+        setFitVersion((v) => v + 1);
+      }
     },
     [updateActiveLeg, ensureSegmentsForRange],
   );
@@ -1168,9 +1831,17 @@ export default function App() {
       updateActiveLeg((l) => ({
         ...l,
         alightingIndex: idx,
-        title: buildLegTitle(l.trainCode, l.stops, l.boardingIndex, idx),
+        title:
+          l.transport === 'flight'
+            ? buildFlightLegTitle(l.trainCode, l.stops, l.boardingIndex, idx)
+            : buildLegTitle(l.trainCode, l.stops, l.boardingIndex, idx),
       }));
-      ensureSegmentsForRange(leg.id, leg.boardingIndex, idx);
+      if (leg.transport === 'train') {
+        ensureSegmentsForRange(leg.id, leg.boardingIndex, idx);
+      } else {
+        setFitScope('active');
+        setFitVersion((v) => v + 1);
+      }
     },
     [updateActiveLeg, ensureSegmentsForRange],
   );
@@ -1183,9 +1854,17 @@ export default function App() {
       ...l,
       boardingIndex: 0,
       alightingIndex: lastIdx,
-      title: buildLegTitle(l.trainCode, l.stops, 0, lastIdx),
+      title:
+        l.transport === 'flight'
+          ? buildFlightLegTitle(l.trainCode, l.stops, 0, lastIdx)
+          : buildLegTitle(l.trainCode, l.stops, 0, lastIdx),
     }));
-    ensureSegmentsForRange(leg.id, 0, lastIdx);
+    if (leg.transport === 'train') {
+      ensureSegmentsForRange(leg.id, 0, lastIdx);
+    } else {
+      setFitScope('active');
+      setFitVersion((v) => v + 1);
+    }
   }, [updateActiveLeg, ensureSegmentsForRange]);
 
   const handleDateChange = useCallback(
@@ -1202,6 +1881,7 @@ export default function App() {
     const target = legsRef.current.find((l) => l.id === legId);
     if (!target) return;
     setActiveLegId(legId);
+    setActiveTransport(target.transport);
     setPast([]);
     setFuture([]);
     setPickingStopIndex(null);
@@ -1276,6 +1956,7 @@ export default function App() {
           .map((l, idx) => ({
             ...l,
             id: makeId('leg'),
+            transport: l.transport === 'flight' ? 'flight' : 'train',
             color: l.color || LEG_COLORS[idx % LEG_COLORS.length],
             visible: l.visible !== false,
             segments: l.segments.map((s) => ({ ...s, routing: false })),
@@ -1314,7 +1995,8 @@ export default function App() {
       tracks.push({
         name: leg.title,
         date: leg.date,
-        default_speed_kmh: speedForProfile(effProf),
+        transport: leg.transport,
+        default_speed_kmh: leg.transport === 'flight' ? 850 : speedForProfile(effProf),
         segments: validSegs.map((seg) => {
           const fromStop = leg.stops[seg.from_index];
           const toStop = leg.stops[seg.to_index];
@@ -1393,33 +2075,62 @@ export default function App() {
   return (
     <main className="app-shell">
       <aside className="sidebar" aria-label="路线查询与导出控制面板">
-        <TrainSearchPanel
-          mode={mode}
-          onModeChange={setMode}
-          date={activeLeg ? activeLeg.date : date}
-          onDateChange={handleDateChange}
-          profilePreference={displayedProfilePreference}
-          onProfilePreferenceChange={handleProfilePreferenceChange}
-          effectiveProfile={activeEffectiveProfile}
-          onSearchTrain={handleSearchTrain}
-          onSelectCandidate={handleSelectCandidate}
-          candidates={activeLeg?.candidates || []}
-          matchedDate={activeLeg?.matchedDate || null}
-          selectedTrainNo={activeLeg?.trainNo || null}
-          batchItems={batchItems}
-          batchRunning={batchRunning}
-          onBatchImport={handleBatchImport}
-          onRetryBatchItem={handleRetryBatchItem}
-          manualDraftStops={manualDraftStops}
-          onAddManualStop={handleAddManualStop}
-          onRemoveManualStop={handleRemoveManualStop}
-          onMoveManualStop={handleMoveManualStop}
-          onBuildManualRoute={handleBuildManualRoute}
-          loading={loading}
-          statusMessage={statusMessage}
-          noticeMessage={noticeMessage}
-          errorMessage={errorMessage}
-        />
+        {activeTransport === 'train' ? (
+          <TrainSearchPanel
+            activeTransport={activeTransport}
+            onTransportChange={setActiveTransport}
+            mode={mode}
+            onModeChange={setMode}
+            date={activeLeg ? activeLeg.date : date}
+            onDateChange={handleDateChange}
+            profilePreference={displayedProfilePreference}
+            onProfilePreferenceChange={handleProfilePreferenceChange}
+            effectiveProfile={activeEffectiveProfile}
+            onSearchTrain={handleSearchTrain}
+            onSelectCandidate={handleSelectCandidate}
+            candidates={activeLeg?.transport === 'train' ? activeLeg.candidates : []}
+            matchedDate={activeLeg?.matchedDate || null}
+            selectedTrainNo={activeLeg?.trainNo || null}
+            batchItems={batchItems}
+            batchRunning={batchRunning}
+            onBatchImport={handleBatchImport}
+            onRetryBatchItem={handleRetryBatchItem}
+            manualDraftStops={manualDraftStops}
+            onAddManualStop={handleAddManualStop}
+            onRemoveManualStop={handleRemoveManualStop}
+            onMoveManualStop={handleMoveManualStop}
+            onBuildManualRoute={handleBuildManualRoute}
+            loading={loading}
+            statusMessage={statusMessage}
+            noticeMessage={noticeMessage}
+            errorMessage={errorMessage}
+          />
+        ) : (
+          <FlightSearchPanel
+            activeTransport={activeTransport}
+            onTransportChange={setActiveTransport}
+            mode={flightMode}
+            onModeChange={setFlightMode}
+            date={activeLeg ? activeLeg.date : date}
+            onDateChange={handleDateChange}
+            flightProfile={flightProfile}
+            onFlightProfileChange={handleFlightProfileChange}
+            onSearchFlight={handleSearchFlight}
+            onSelectCandidate={handleSelectFlightCandidate}
+            candidates={activeLeg?.transport === 'flight' ? activeLeg.flightCandidates || [] : []}
+            onBuildAirportFlight={handleBuildAirportFlight}
+            batchItems={flightBatchItems}
+            batchRunning={flightBatchRunning}
+            onBatchImport={handleFlightBatchImport}
+            onRetryBatchItem={handleRetryFlightBatchItem}
+            onImportTrackFile={handleImportFlightTrackFile}
+            loading={loading}
+            statusMessage={statusMessage}
+            noticeMessage={noticeMessage}
+            errorMessage={errorMessage}
+            showFallbackAirportButton={flightNotFound}
+          />
+        )}
 
         <TripBasketPanel
           legs={legs}
@@ -1433,7 +2144,7 @@ export default function App() {
           onImportDraftJson={handleImportDraftJson}
         />
 
-        {activeLeg && (
+        {activeLeg && activeLeg.transport === 'train' && (
           <StopListPanel
             stops={activeLeg.stops}
             segments={activeLeg.segments}
@@ -1443,6 +2154,26 @@ export default function App() {
             onAlightingChange={handleAlightingChange}
             onResetFullRange={handleResetFullRange}
             onSegmentProfileChange={handleSegmentProfileChange}
+            onClearSegmentViaPoints={handleClearSegmentViaPoints}
+            onFocusSegment={setFocusSegmentId}
+            pickingStopIndex={pickingStopIndex}
+            onStartPickStopCoord={setPickingStopIndex}
+          />
+        )}
+
+        {activeLeg && activeLeg.transport === 'flight' && (
+          <FlightLegPanel
+            airlineName={activeLeg.airlineName}
+            isInternational={activeLeg.isInternational}
+            crossesAntimeridian={activeLeg.crossesAntimeridian}
+            stops={activeLeg.stops}
+            segments={activeLeg.segments}
+            boardingIndex={activeLeg.boardingIndex}
+            alightingIndex={activeLeg.alightingIndex}
+            onBoardingChange={handleBoardingChange}
+            onAlightingChange={handleAlightingChange}
+            onResetFullRange={handleResetFullRange}
+            onSegmentProfileChange={handleFlightSegmentProfileChange}
             onClearSegmentViaPoints={handleClearSegmentViaPoints}
             onFocusSegment={setFocusSegmentId}
             pickingStopIndex={pickingStopIndex}
@@ -1460,7 +2191,10 @@ export default function App() {
           format={exportFormat}
           onFormatChange={setExportFormat}
           maxGapMeters={maxGapMeters}
-          onMaxGapChange={setMaxGapMeters}
+          onMaxGapChange={(gap) => {
+            setMaxGapMeters(gap);
+            setMaxGapDirty(true);
+          }}
           includeTimestamps={includeTimestamps}
           onIncludeTimestampsChange={setIncludeTimestamps}
           preview={preview}
@@ -1474,6 +2208,7 @@ export default function App() {
 
       <section className="map-region" aria-label="卫星地图模拟区域">
         <MapView
+          activeTransport={activeTransport}
           legs={legs}
           activeLegId={activeLegId}
           stops={activeLeg?.stops || []}

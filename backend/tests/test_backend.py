@@ -16,7 +16,22 @@ if str(BACKEND_DIR) not in sys.path:
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.models import ExportRequest, ExportSegmentInput, ExportTrackInput, TrainRouteStopInput
+from app.models import (
+    ExportRequest,
+    ExportSegmentInput,
+    ExportTrackInput,
+    FlightRouteStopInput,
+    TrainRouteStopInput,
+)
+from app.services.airports import AirportStore
+from app.services.flight_lookup import FlightLookupService
+from app.services.flight_router import (
+    crosses_antimeridian,
+    great_circle_points,
+    parse_flight_track_file,
+    route_flight,
+    spherical_catmull_rom,
+)
 from app.services.rail_router import (
     RailRouterService,
     count_station_join_reversals,
@@ -453,6 +468,302 @@ class TrainAndRouterTests(unittest.TestCase):
         self.assertEqual(res.remaining_reversal_count, 0)
         self.assertEqual(res.optimized_stop_count, 1)
         self.assertLess(res.total_distance_m, 145_000.0)
+
+
+class AviationTests(unittest.TestCase):
+    def test_airport_store_and_airline_parsing(self):
+        store = AirportStore()
+        asyncio.run(store.initialize())
+        self.assertGreater(len(store.airports), 8000)
+        self.assertGreater(len(store.airlines), 500)
+
+        for q, expected_iata in [
+            ("北京大兴", "PKX"),
+            ("PKX", "PKX"),
+            ("TFU", "TFU"),
+            ("东京", "NRT"),
+            ("伦敦", "LHR"),
+            ("纽约", "JFK"),
+        ]:
+            hits = store.search_airports(q, limit=10)
+            self.assertTrue(
+                any(ap.iata == expected_iata for ap in hits),
+                f"Expected {expected_iata} in search results for {q!r}, got {[h.iata for h in hits[:5]]}",
+            )
+
+        p_9c = store.parse_flight_code("9c 8815")
+        self.assertEqual(p_9c.icao_callsign, "CQH8815")
+        self.assertEqual(p_9c.display_code, "9C8815")
+
+        p_qf = store.parse_flight_code("QF1")
+        self.assertEqual(p_qf.icao_callsign, "QFA1")
+        self.assertEqual(p_qf.display_code, "QF1")
+
+        p_ca = store.parse_flight_code("ca981")
+        self.assertEqual(p_ca.icao_callsign, "CCA981")
+        self.assertEqual(p_ca.display_code, "CA981")
+
+    def test_flight_lookup_icao_conversion_and_stitching(self):
+        store = AirportStore()
+        asyncio.run(store.initialize())
+        lookup = FlightLookupService(store)
+
+        class DummyResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        async def fake_get(url: str):
+            if "adsbdb.com" in url and url.endswith("/QFA1"):
+                return DummyResp(
+                    200,
+                    {
+                        "response": {
+                            "flightroute": {
+                                "callsign_icao": "QFA1",
+                                "callsign_iata": "QF1",
+                                "airline": {"name": "Qantas", "iata": "QF", "icao": "QFA"},
+                                "origin": {"iata_code": "SYD", "icao_code": "YSSY"},
+                                "destination": {"iata_code": "SIN", "icao_code": "WSSS"},
+                            }
+                        }
+                    },
+                )
+            if "hexdb.io" in url and url.endswith("/QFA1"):
+                return DummyResp(200, {"flight": "QFA1", "route": "SIN-LHR"})
+            if "adsbdb.com" in url and url.endswith("/CQH8815"):
+                return DummyResp(
+                    200,
+                    {
+                        "response": {
+                            "flightroute": {
+                                "callsign_icao": "CQH8815",
+                                "callsign_iata": "9S8815",
+                                "airline": {"name": "Spring Airlines", "iata": "9S", "icao": "CQH"},
+                                "origin": {"iata_code": "SHA", "icao_code": "ZSSS"},
+                                "destination": {"iata_code": "XMN", "icao_code": "ZSAM"},
+                            }
+                        }
+                    },
+                )
+            return DummyResp(404, {})
+
+        lookup._client = type("FakeClient", (), {"get": staticmethod(fake_get), "aclose": AsyncMock()})()
+
+        res_qf = asyncio.run(lookup.search_flight("QF1"))
+        self.assertEqual(res_qf.callsign_icao, "QFA1")
+        self.assertTrue(len(res_qf.candidates) >= 1)
+        # First candidate should be stitched SYD -> SIN -> LHR
+        self.assertEqual([s.iata for s in res_qf.candidates[0].stops], ["SYD", "SIN", "LHR"])
+        self.assertTrue(res_qf.candidates[0].is_international)
+
+        res_9c = asyncio.run(lookup.search_flight("9C8815"))
+        self.assertEqual(res_9c.candidates[0].flight_code, "9C8815")
+        self.assertEqual(res_9c.candidates[0].airline_iata, "9C")
+        self.assertFalse(res_9c.candidates[0].is_international)
+
+        res_unknown = asyncio.run(lookup.search_flight("ZZ9999"))
+        self.assertEqual(res_unknown.candidates, [])
+        self.assertIsNotNone(res_unknown.notice)
+
+    def test_great_circle_catmull_rom_and_antimeridian(self):
+        pek = (40.0801, 116.585)
+        jfk = (40.6398, -73.7789)
+        arc_pj = great_circle_points(pek, jfk, step_km=50.0)
+        dist_pj_km = sum(
+            haversine_m(arc_pj[i - 1][0], arc_pj[i - 1][1], arc_pj[i][0], arc_pj[i][1])
+            for i in range(1, len(arc_pj))
+        ) / 1000.0
+        self.assertTrue(10_800.0 < dist_pj_km < 11_200.0, f"PEK-JFK distance off: {dist_pj_km}")
+        # Polar route goes well north (> 70N)
+        self.assertGreater(max(p[0] for p in arc_pj), 70.0)
+
+        pvg = (31.1434, 121.805)
+        sfo = (37.6190, -122.3749)
+        arc_ps = great_circle_points(pvg, sfo, step_km=50.0)
+        self.assertTrue(crosses_antimeridian(arc_ps))
+        for lat, lon in arc_ps:
+            self.assertTrue(-90.0 <= lat <= 90.0)
+            self.assertTrue(-180.0 <= lon <= 180.0)
+
+        # Spherical Catmull-Rom across ±180° passes through middle via-point smoothly
+        via = (51.0, 178.0)
+        smooth = spherical_catmull_rom([pvg, via, sfo], step_km=80.0)
+        self.assertTrue(crosses_antimeridian(smooth))
+        self.assertTrue(any(haversine_m(p[0], p[1], via[0], via[1]) < 1.0 for p in smooth))
+        for lat, lon in smooth:
+            self.assertTrue(-180.0 <= lon <= 180.0)
+
+    def test_parse_flight_tracks_fr24_kml_csv_gpx(self):
+        store = AirportStore()
+        asyncio.run(store.initialize())
+
+        # FR24 KML with <gx:Track><gx:coord>
+        fr24_kml = """<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">
+  <Document><Placemark><gx:Track>
+    <gx:coord>121.805 31.1434 100</gx:coord>
+    <gx:coord>121.820 31.1550 500</gx:coord>
+    <gx:coord>116.585 40.0801 100</gx:coord>
+  </gx:Track></Placemark></Document>
+</kml>"""
+        rk = parse_flight_track_file("MU5101.kml", fr24_kml, store)
+        self.assertEqual(rk.detected_format, "kml")
+        self.assertEqual(rk.cleaned_point_count, 3)
+        self.assertGreater(rk.gaps_over_2km, 0)
+        self.assertEqual(rk.origin_airport.iata if rk.origin_airport else None, "PVG")
+        self.assertEqual(rk.destination_airport.iata if rk.destination_airport else None, "PEK")
+
+        # FR24 CSV Position column
+        fr24_csv = 'Timestamp,UTC,Callsign,Position,Altitude\n1,2026-01-01,CCA981,"40.0801,116.585",0\n2,2026-01-01,CCA981,"40.6398,-73.7789",0\n'
+        rc = parse_flight_track_file("CA981.csv", fr24_csv, store)
+        self.assertEqual(rc.detected_format, "csv")
+        self.assertEqual(rc.cleaned_point_count, 2)
+        self.assertEqual(rc.gaps_over_2km, 1)
+
+        # Standard GPX
+        gpx = """<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk><trkseg>
+    <trkpt lat="31.1434" lon="121.805"/>
+    <trkpt lat="35.5494" lon="139.7798"/>
+  </trkseg></trk>
+</gpx>"""
+        rg = parse_flight_track_file("PVG_HND.gpx", gpx, store)
+        self.assertEqual(rg.detected_format, "gpx")
+        self.assertEqual(rg.cleaned_point_count, 2)
+        self.assertEqual(rg.destination_airport.iata if rg.destination_airport else None, "HND")
+
+    def test_antimeridian_split_and_mixed_train_flight_export(self):
+        pvg = [31.1434, 121.805]
+        sfo = [37.6190, -122.3749]
+        payload = {
+            "name": "总行程_火车与跨洋航班",
+            "format": "gpx",
+            "date": "2026-12-19",
+            "max_gap_meters": 1500,
+            "include_timestamps": True,
+            "tracks": [
+                {
+                    "name": "G1317 芜湖→苏州南",
+                    "transport": "train",
+                    "date": "2026-12-19",
+                    "segments": [
+                        {
+                            "name": "芜湖-苏州南",
+                            "coordinates": [[31.349784, 118.386002], [31.065556, 120.794940]],
+                        }
+                    ],
+                },
+                {
+                    "name": "MU589 PVG→SFO",
+                    "transport": "flight",
+                    "date": "2026-12-19",
+                    "default_speed_kmh": 850,
+                    "segments": [
+                        {
+                            "name": "PVG-SFO",
+                            "coordinates": [pvg, sfo],
+                        }
+                    ],
+                },
+            ],
+        }
+
+        with TestClient(app) as client:
+            rp = client.post("/api/export/preview", json=payload)
+            self.assertEqual(rp.status_code, 200)
+            prev = rp.json()
+            self.assertEqual(prev["track_count"], 2)
+            self.assertTrue(prev["checks"]["wgs84_valid"])
+            self.assertTrue(prev["checks"]["gap_under_2km"])
+            self.assertTrue(prev["checks"]["timestamps_monotonic"])
+
+            rg = client.post("/api/export", json=payload)
+            self.assertEqual(rg.status_code, 200)
+            groot = ET.fromstring(rg.content)
+            ns = {"g": "http://www.topografix.com/GPX/1/1"}
+            trks = groot.findall("g:trk", ns)
+            self.assertEqual(len(trks), 2)
+            self.assertEqual(trks[0].findtext("g:type", namespaces=ns), "train")
+            self.assertEqual(trks[1].findtext("g:type", namespaces=ns), "flight")
+            flight_segs = trks[1].findall("g:trkseg", ns)
+            self.assertGreaterEqual(len(flight_segs), 2, "Trans-Pacific track must split at ±180°")
+            for seg in flight_segs:
+                pts = seg.findall("g:trkpt", ns)
+                for i in range(len(pts)):
+                    lon = float(pts[i].attrib["lon"])
+                    self.assertTrue(-180.0 <= lon <= 180.0)
+                    if i > 0:
+                        prev_lon = float(pts[i - 1].attrib["lon"])
+                        self.assertLess(abs(lon - prev_lon), 180.0, "Intra-trkseg lon jump > 180°!")
+
+            rk = client.post("/api/export", json={**payload, "format": "kml"})
+            self.assertEqual(rk.status_code, 200)
+            kroot = ET.fromstring(rk.content)
+            kns = {"k": "http://www.opengis.net/kml/2.2"}
+            pms = kroot.findall(".//k:Placemark", kns)
+            self.assertEqual(len(pms), 2)
+            # Flight placemark must use MultiGeometry with >=2 LineString elements
+            self.assertIsNotNone(pms[1].find("k:MultiGeometry", kns))
+            line_strings = pms[1].findall(".//k:LineString", kns)
+            self.assertGreaterEqual(len(line_strings), 2)
+            for ls in line_strings:
+                coord_text = (ls.findtext("k:coordinates", namespaces=kns) or "").strip()
+                lons = [float(tok.split(",")[0]) for tok in coord_text.split()]
+                for i in range(1, len(lons)):
+                    self.assertLess(abs(lons[i] - lons[i - 1]), 180.0)
+
+    def test_aviation_api_endpoints(self):
+        with TestClient(app) as client:
+            rh = client.get("/api/health")
+            self.assertEqual(rh.status_code, 200)
+            self.assertGreater(rh.json()["airports_loaded"], 8000)
+            self.assertGreater(rh.json()["airlines_loaded"], 500)
+
+            ra = client.get("/api/airports/search", params={"q": "北京大兴"})
+            self.assertEqual(ra.status_code, 200)
+            self.assertEqual(ra.json()[0]["iata"], "PKX")
+
+            rf = client.post(
+                "/api/route/flight",
+                json={
+                    "stops": [
+                        {"iata": "PVG", "name": "上海浦东国际机场", "lat": 31.1434, "lon": 121.805},
+                        {"iata": "SFO", "name": "旧金山国际机场", "lat": 37.6190, "lon": -122.3749},
+                    ],
+                    "profile": "great_circle_smooth",
+                },
+            )
+            self.assertEqual(rf.status_code, 200)
+            fbody = rf.json()
+            self.assertTrue(fbody["crosses_antimeridian"])
+            self.assertGreater(fbody["total_distance_m"], 9_500_000)
+
+            rseg = client.post(
+                "/api/route/flight-segment",
+                json={
+                    "points": [[31.1434, 121.805], [51.0, 178.0], [37.6190, -122.3749]],
+                    "profile": "great_circle_smooth",
+                },
+            )
+            self.assertEqual(rseg.status_code, 200)
+            self.assertEqual(rseg.json()["status"], "smooth_curve")
+            self.assertTrue(rseg.json()["crosses_antimeridian"])
+
+            rp = client.post(
+                "/api/flight/parse-track",
+                json={
+                    "filename": "test.gpx",
+                    "content": '<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="39.5099" lon="116.4109"/><trkpt lat="30.3125" lon="104.4414"/></trkseg></trk></gpx>',
+                },
+            )
+            self.assertEqual(rp.status_code, 200)
+            self.assertEqual(rp.json()["origin_airport"]["iata"], "PKX")
+            self.assertEqual(rp.json()["destination_airport"]["iata"], "TFU")
 
 
 if __name__ == "__main__":

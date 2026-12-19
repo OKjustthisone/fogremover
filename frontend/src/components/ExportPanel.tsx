@@ -27,7 +27,7 @@ interface ExportPanelProps {
   lastDownloadedFile: string | null;
 }
 
-const GAP_OPTIONS = [100, 300, 500, 1000];
+const GAP_OPTIONS = [100, 300, 500, 1000, 1500];
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -83,16 +83,16 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
 
       {isMulti && (
         <p className="merge-pill-banner">
-          合并导出 <strong>{visibleLegCount}</strong> 趟（单文件多轨迹，各车次独立不连线）
+          合并导出 <strong>{visibleLegCount}</strong> 程（单文件多轨迹，各行程独立不连线）
         </p>
       )}
 
       {preview && (
         <div className="telemetry-grid" aria-label="轨迹统计">
           <div className="telemetry-card">
-            <span className="telemetry-label">{isMulti ? '总趟数 / 总里程' : '总里程'}</span>
+            <span className="telemetry-label">{isMulti ? '总程数 / 总里程' : '总里程'}</span>
             <span className="telemetry-val mono">
-              {isMulti ? `${preview.track_count ?? visibleLegCount} 趟 · ` : ''}
+              {isMulti ? `${preview.track_count ?? visibleLegCount} 程 · ` : ''}
               {preview.total_distance_km.toFixed(1)} km
             </span>
           </div>
@@ -133,8 +133,8 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
             {preview.checks.continuous_track ? <CheckCircle2 size={13} /> : <AlertTriangle size={13} />}
             <span>
               {isMulti
-                ? '独立多轨迹结构（每趟车独立 <trk>，不跨车次连线）'
-                : '连续轨迹结构（GPX trkseg / KML LineString）'}
+                ? '独立多轨迹结构（每程独立 <trk>，跨日界线自动切片，不跨行程连线）'
+                : '连续轨迹结构（GPX trkseg / KML LineString，跨 ±180° 自动分段）'}
             </span>
           </li>
         </ul>
@@ -217,8 +217,10 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
               onChange={(e) => onIncludeTimestampsChange(e.target.checked)}
             />
             <span>
-              包含基于时刻表的单调递增 UTC 时间戳
-              <span className="hint-inline">（FoW 仅清除迷雾不记录日期，时间戳用于轨迹归档）</span>
+              包含单调递增 UTC 时间戳
+              <span className="hint-inline">
+                （航班默认按 ~850 km/h 推算；若 FoW 对超长航线敏感可取消勾选）
+              </span>
             </span>
           </label>
         )}
@@ -233,7 +235,7 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
             {exporting
               ? '正在生成文件…'
               : isMulti
-                ? `确认并合并导出 ${visibleLegCount} 趟轨迹`
+                ? `确认并合并导出 ${visibleLegCount} 程轨迹`
                 : '确认并生成轨迹文件'}
           </span>
         </button>
@@ -277,7 +279,10 @@ export const ExportPanel: React.FC<ExportPanelProps> = ({
             <code>iCloud Drive/Fog of World/Import/</code>（或已绑定的 Dropbox 导入目录）。
           </li>
           <li>
-            <strong>一次导入全部车次：</strong>多车次合并文件内包含独立的多个 <code>&lt;trk&gt;</code>，世界迷雾会逐条除雾且不会在车次间拉出直线。
+            <strong>跨太平洋/日界线航班已自动保护：</strong>跨越 ±180° 的国际航线会自动在日期变更线拆分为多段 <code>&lt;trkseg&gt;</code> / <code>&lt;MultiGeometry&gt;</code>，防止世界迷雾反向绕地球连线。
+          </li>
+          <li>
+            <strong>一次导入全部行程：</strong>多行程合并文件内包含独立的多个 <code>&lt;trk&gt;</code>（并标注 train/flight 类型），世界迷雾会逐条除雾且不会在行程间拉出直线。
           </li>
           <li>
             <strong>无需改名加 @GCJ02：</strong>本工具全程使用纯 <strong>WGS-84</strong>{' '}

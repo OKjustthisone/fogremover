@@ -1,0 +1,798 @@
+iata,icao,name_zh,name_en,country
+0B,JOR,蓝色航空,Blue Air,Romania
+0D,DWT,达尔文航空,Darwin Airline,Switzerland
+0P,PYB,,All America BOPY,Paraguay
+13,EAV,,Eastern Atlantic Virtual Airlines,United States
+1E,RGG,,TransRussiaAirlines,Russia
+1F,CIF,,CB Airways UK ( Interliging Flights ),United Kingdom
+1I,EJA,奈特杰航空,NetJets,United States
+1I,NVR,奈特杰航空,Novair,Sweden
+1T,RNX,一時間航空,1Time Airline,South Africa
+20,RNE,,Air Salone,Sierra Leone
+2B,ARD,AK-Bars航空,Aerocondor,Portugal
+2F,FTA,边际飞行服務,Frontier Flying Service,United States
+2J,VBW,布基纳航空,Air Burkina,Burkina Faso
+2K,GLG,厄瓜多尔哥伦比亚航空,Aerolineas Galapagos (Aerogal),Ecuador
+2L,OAW,赫维提克航空,Helvetic Airways,Switzerland
+2M,MDV,玛雅岛航空,Moldavian Airlines,Moldova
+2N,NTJ,奈斯捷航空,NextJet,Sweden
+2P,GAP,菲鷹航空,Air Philippines,Philippines
+2Q,SNC,货物运送航空,Air Cargo Carriers,United States
+2T,HAM,加拿大3000,Haiti Ambassador Airlines,Haiti
+2U,GIP,Sun d'Or国际航空,Air Guinee Express,Guinea
+2W,WLC,欢迎航空,Welcome Air,Austria
+3G,AYZ,加顶撒利航空,Atlant-Soyuz Airlines,Russia
+3K,JSA,捷星亚洲航空,Jetstar Asia Airways,Singapore
+3L,ISK,天际航空,Intersky,Austria
+3P,TNM,迪阿纳航空,Tiara Air,Aruba
+3Q,CYH,东航云南公司,Yunnan Airlines,China
+3R,GAI,莫斯科维亚航空,Moskovia Airlines,Russia
+3T,URN,杜兰航空,Turan Air,Azerbaijan
+3U,CSC,四川航空,Sichuan Airlines,CN
+47,VVN,,88,Cyprus
+4A,AKL,加州太平洋航空,Air Kiribati,Kiribati
+4B,BTQ,商店航空,Boutique Air (Priv),United States
+4C,ARE,哥伦比亚南美航空,Aires,S.A.
+4D,ASD,西奈航空,Air Sinai,Egypt
+4G,GZP,俄罗斯天然气工业航空,Gazpromavia,Russia
+4H,UBD,剛果航空 (2024年),United Airways,Bangladesh
+4K,AAS,,Askari Aviation,Pakistan
+4L,MJX,,Euroline,Georgia
+4M,DSM,阿根廷南美航空,LAN Argentina,Argentina
+4N,ANT,北方航空,Air North Charter - Canada,Canada
+4R,HHI,阿巴坎航空,Hamburg International,Germany
+4T,BHP,贝莱尔航空,Belair Airlines,Switzerland
+4U,GWI,德国之翼,Germanwings,Germany
+5B,BSX,百善航空,Bassaka airlines,Cambodia
+5C,ICL,Nature航空,CAL Cargo Air Lines,Israel
+5D,SLI,墨西哥航空快捷,Aerolitoral,Mexico
+5D,UDC,墨西哥航空快捷,DonbassAero,Ukraine
+5G,SSV,希拉克航空,Skyservice Airlines,Canada
+5H,FFV,印尼星空航空,Fly540,Kenya
+5J,CEB,宿务太平洋航空,Cebu Pacific,PH
+5L,RSU,天空航空,Aerosur,Bolivia
+5M,SIB,凯捷航空,Sibaviatrans,Russia
+5N,AUL,智慧航空,Aeroflot-Nord,Russia
+5T,MPE,北加拿大航空,Canadian North,Canada
+5W,AEU,阿布扎比维茲航空,Astraeus,United Kingdom
+5Y,GTI,亚特拉斯航空,Atlas Air,United States
+5Z,VVC,必斯马利航空,VivaColombia,Colombia
+6A,CHP,亚美尼亚航空,Consorcio Aviaxsa,Mexico
+6B,BLX,北欧途易飞,TUIfly Nordic,Sweden
+6E,IGO,靛蓝航空,IndiGo,IN
+6F,MKD,非捷航空,MAT Airways,Macedonia
+6G,AWW,威尔斯航空,Air Wales,United Kingdom
+6H,ISR,以斯雷航空,Israir,Israel
+6J,SNJ,亚洲天网航空,Skynet Asia Airways,Japan
+6K,RIT,,Asian Spirit,Philippines
+6R,DRU,联盟货运航空,Alrosa Mirny Air Enterprise,Russia
+6V,CZV,维加斯航空,Via Conectia Airlines,Uruguay
+6W,SOV,波斯尼亚航空,Saratov Aviation Division,Russia
+76,SJS,,Southjet,United States
+77,ZCS,,Southjet connect,United States
+78,XAN,中东喷射航空,Southjet cargo,United States
+7B,KJC,克拉斯诺亚尔斯克航空,Krasnojarsky Airlines,Russia
+7C,JJA,济州航空,Jeju Air,KR
+7E,AWU,,Aeroline GmbH,Germany
+7F,FAB,第一航空,First Air,Canada
+7G,SFJ,MK航空,Star Flyer,Japan
+7H,ERR,阿拉斯加拉文航空,Era Alaska,United States
+7K,KGL,闪光航空,Kogalymavia Air Company,Russia
+7L,ERO,AB航空,Sun D'Or,Israel
+7M,ZTF,,Mongolian International Air Lines,Mongolia
+7P,BTV,巴达维亚航空,Metro Batavia,Indonesia
+7R,SJM,红海航空,Svyaz Rossiya,Russia
+7T,AGV,,Air Glaciers,Switzerland
+8A,BMM,亚特拉斯蓝天航空,Atlas Blue,Morocco
+8B,BCC,泰国商務航空,BusinessAir,Thailand
+8E,BRG,白令航空,Bering Air,United States
+8F,STP,渔人航空,STP Airways,Sao Tome and Principe
+8H,HFR,BH航空,Heli France,France
+8J,JFU,科米国际航空,Jet4You,Morocco
+8L,LKE,祥鹏航空,Lucky Air,CN
+8M,MMM,缅甸国际航空,Myanmar Airways International,Myanmar
+8M,MXL,缅甸国际航空,Maxair,Sweden
+8N,NKF,区域航空,Barents AirLink,Sweden
+8P,PCO,太平洋海岸航空,Pacific Coastal Airline,Canada
+8Q,OHY,奥恩尔航空,Onur Air,Turkey
+8R,TIB,阿根廷太阳航空,TRIP Linhas A,Brazil
+8U,AAW,泛非航空,Afriqiyah Airways,Libya
+8V,ACP,星芒航空,Astral Aviation,Kenya
+8Z,WVL,剛果航空,Wizz Air Hungary,Bulgaria
+9C,CQH,春秋航空,Spring Airlines,CN
+9E,FLG,德国特大航空,Pinnacle Airlines,United States
+9I,INE,泰国天鷹航空,International Europe,Spain
+9K,KAP,海角航空,Cape Air,United States
+9L,CJC,科尔根航空,Colgan Air,United States
+9Q,PBA,PB航空,PB Air,Thailand
+9R,NSE,普吉航空,SATENA,Colombia
+9T,ABS,ACT货运航空公司,Transwest Air,Canada
+9U,MLD,摩尔多瓦航空,Air Moldova,Moldova
+9W,JAI,捷特航空,Jet Airways,India
+9Y,KZK,哈萨克斯坦航空,Air Kazakhstan,Kazakhstan
+A3,AEE,爱琴海航空,Aegean Airlines,Greece
+A4,SWD,玻利维亚东北商业航空,Southern Winds Airlines,Argentina
+A5,RLA,HOP!,Airlinair,France
+A7,MPD,彗星航空,Air Plus Comet,Spain
+A9,TGZ,格鲁吉亚航空,Georgian Airways,Georgia
+AA,AAL,美国航空,American Airlines,US
+AB,BER,柏林航空,Air Berlin,Germany
+AC,ACA,加拿大航空,Air Canada,CA
+AD,AZU,天堂航空,Azul,Brazil
+AE,MDA,欧洲航空 (1979-1991年),Mandarin Airlines,Taiwan
+AF,AFR,法国航空,Air France,FR
+AG,SSA,爱尔兰ASL航空,All America US,United States
+AH,DAH,阿尔及利亚航空,Air Algerie,Algeria
+AI,AIC,印度航空,Air India,IN
+AJ,NIG,奈及利亚航空承包公司,Aero Contractors,Nigeria
+AK,AXM,亚洲航空,AirAsia,MY
+AL,SYX,擎天航空/中西航空接駁,Skywalk Airlines,United States
+AM,AMX,墨西哥航空,Aeromexico,MX
+AN,AAA,澳洲安捷航空,Ansett Australia,Australia
+AP,ADH,一航空,Air One,Italy
+AQ,JYH,九元航空,9 Air,CN
+AR,ARG,阿根廷航空,Aerolineas Argentinas,Argentina
+AS,ASA,阿拉斯加航空,Alaska Airlines,US
+AT,RAM,摩洛哥皇家航空货运,Royal Air Maroc,Morocco
+AU,AUT,阿根廷南方航空,Austral Lineas Aereas,Argentina
+AV,AVA,哥伦比亚航空,Avianca,CO
+AW,AWM,航空服務,Asian Wings Airways,Burma
+AX,LOF,跨州航空公司,Trans States Airlines,United States
+AY,FIN,芬兰航空,Finnair,FI
+AZ,ITY,意大利航空,ITA Airways,IT
+B2,BRU,白俄罗斯航空,Belavia Belarusian Airlines,Belarus
+B3,BLV,不丹航空,Bellview Airlines,Nigeria
+B4,GSM,博雅航空,Flyglobespan,United Kingdom
+B5,FLT,东非旅行航空,Flightline,United Kingdom
+B6,JBU,捷蓝航空,JetBlue,US
+B7,UIA,立荣航空,Uni Air,Taiwan
+B8,ERT,厄立特里亚航空,Eritrean Airlines,Eritrea
+B9,BGD,牙买加航快运,Air Bangladesh,Bangladesh
+BA,BAW,英国航空,British Airways,GB
+BB,SBS,海运航空,Seaborne Airlines,United States
+BC,SKY,天马航空,Skymark Airlines,Japan
+BD,BMA,英伦航空,bmi,United Kingdom
+BE,BEE,弗莱比航空公司,Flybe,United Kingdom
+BF,RSR,马克航空,Aero-Service,Republic of the Congo
+BG,BBC,孟加拉航空,Biman Bangladesh Airlines,Bangladesh
+BI,RBA,文莱皇家航空公司,Royal Brunei Airlines,Brunei
+BJ,LBT,突尼斯尼韋尔航空,Nouvel Air Tunisie,Tunisia
+BK,OKA,奥凯航空,Okay Airways,CN
+BL,PIC,捷星太平洋航空,Jetstar Pacific,Vietnam
+BN,HZA,巴林航空,Horizon Airlines,Australia
+BP,BOT,博茨瓦纳航空,Air Botswana,Botswana
+BQ,BQB,多米尼加航空,Buquebus Líneas Aéreas,Uruguay
+BR,EVA,长荣航空,EVA Air,TW
+BS,BIH,英国国际直升机公司,British International Helicopters,United Kingdom
+BT,BTI,波罗的海航空,Air Baltic,Latvia
+BU,BUU,剛果第一民航,Baikotovitchestrian Airlines,American Samoa
+BV,BPA,朱鹭航空,Blue Panorama Airlines,Italy
+BW,BWA,加勒比航空,Caribbean Airlines,Trinidad and Tobago
+BX,ABL,釜山航空,Air Busan,Republic of Korea
+BY,TOM,湯玛森航空,Thomsonfly,United Kingdom
+BZ,BSA,蓝标快遞,Black Stallion Airways,United States
+C0,CLW,中央之翼,Centralwings,Poland
+C2,CAP,山岳货运航空,CanXplorer,Canada
+C3,KIS,康塔克特航空,Contact Air,Germany
+C3,QAX,康塔克特航空,QatXpress,Qatar
+C4,LIX,,LionXpress,Cameroon
+C5,UCA,,CommutAir,United States
+C9,RUS,天穎航空,Cirrus Airlines,Germany
+CA,CCA,中国国际航空,Air China,CN
+CB,CCC,全球货运航空,CCML Airlines,Colombia
+CC,ABD,亚特兰大冰岛航空,Air Atlanta Icelandic,Iceland
+CC,MCK,亚特兰大冰岛航空,Macair Airlines,Australia
+CE,NTW,沙莱尔航空,Nationwide Airlines,South Africa
+CF,SDR,秘鲁福西特航空,City Airline,Sweden
+CG,TOK,巴布亚新幾内亚航空,Airlines PNG,Papua New Guinea
+CH,BMJ,伯米吉航空,Bemidji Airlines,United States
+CI,CAL,中华航空,China Airlines,TW
+CJ,CFE,城市飞行者航空,BA CityFlyer,United Kingdom
+CL,CLH,汉莎城际航空,Lufthansa CityLine,Germany
+CM,CMP,巴拿马航空,Copa Airlines,PA
+CN,YCP,大新华航空,Canadian National Airways,Canada
+CO,COA,美国大陆航空,Continental Airlines,United States
+CP,CDN,加拿大国际航空,Canadian Airlines,Canada
+CP,CPZ,加拿大国际航空,Compass Airlines,United States
+CQ,KOL,阳光航空,SOCHI AIR,Russia
+CS,CMI,坎布里亚航空,Continental Micronesia,United States
+CU,CUB,古巴航空,Cubana de Aviación,Cuba
+CV,CVA,查塔姆航空,Air Chathams,New Zealand
+CW,CWM,马紹尔群岛航空,Air Marshall Islands,Marshall Islands
+CX,CPA,国泰航空,Cathay Pacific,HK
+CY,CYP,塞浦路斯航空,Cyprus Airways,Cyprus
+CZ,CSN,中国南方航空,China Southern Airlines,CN
+D1,MDO,,Domenican Airlines,Dominican Republic
+D3,DAO,达洛航空,Daallo Airlines,Djibouti
+D6,ILN,国际空运南非,Interair South Africa,South Africa
+D7,XAX,亚航长途,AirAsia X,MY
+D8,DJB,挪威国际航空,Djibouti Airlines,Djibouti
+D9,DNV,顿河航空,Aeroflot-Don,Russia
+DB,BZH,不列特航空,Brit Air,France
+DC,GAO,瑞典飞航,Golden Air,Sweden
+DD,NOK,飞鸟航空,Nok Air,Thailand
+DE,CFG,神鹰航空,Condor Flugdienst,Germany
+DF,MJG,中南航空,Michael Airlines,Puerto Rico
+DG,SRQ,东南亚航空,South East Asian Airlines,Philippines
+DH,DSY,獨立航空,Dennis Sky,Israel
+DI,BAG,德国三角洲航空,dba,Germany
+DK,ELA,斯堪的纳维亚-托马斯·库克航空,Eastland Air,Australia
+DL,DAL,达美航空,Delta Air Lines,US
+DN,SGG,德干包机,Senegal Airlines,Senegal
+DO,DOA,瓜地洛普航空,Dominicana de Aviaci,Dominican Republic
+DP,FCA,2000航空,First Choice Airways,United Kingdom
+DR,BIE,连接航空,Air Mediterranee,France
+DT,DTA,TAAG安哥拉航空,TAAG Angola Airlines,Angola
+DU,NLH,挪威长程航空运营,Norwegian Long Haul AS,Norway
+DV,VSV,SCAT航空,Scat Air,Kazakhstan
+DX,DTR,丹麦航空运输公司,DAT Danish Air Transport,Denmark
+DY,NAX,挪威航空,Norwegian Air Shuttle,Norway
+DZ,EPA,东海航空,Donghai Airlines,CN
+E3,DMO,新时代航空,Domodedovo Airlines,Russia
+E4,GIE,艾莉西亚航空,Elysian Airlines,Cameroon
+E5,RBG,埃及阿拉伯航空,Air Arabia Egypt,Egypt
+E8,GTA,泰国都市航空,City Airways,Thailand
+EA,EAL,欧洲航空快线,European Air Express,Germany
+EC,TWN,东非航空公司,Avialeasing Aviation Company,Uzbekistan
+ED,ABQ,探索航空,Airblue,Pakistan
+EF,EFA,伊斯尼斯航空,Far Eastern Air Transport,Taiwan
+EG,JAA,俄罗斯东方航空,Japan Asia Airways,Japan
+EI,EIN,爱尔兰航空,Aer Lingus,IE
+EJ,NEA,新英格兰航空,New England Airlines,United States
+EK,UAE,阿联酋航空,Emirates,AE
+EL,ANK,日空航空,Air Nippon,Japan
+EM,AEB,贝宁航空,Aero Benin,Benin
+EN,DLA,多洛米蒂航空,Air Dolomiti,Italy
+EO,LHN,荷瓦波拉航空,Express One International,United States
+EP,IRC,秘鲁人航空,Iran Aseman Airlines,Iran
+EQ,TAE,厄瓜多航空,TAME,Ecuador
+ER,RWW,爱仕达航空货运,Fly Europa,Spain
+ES,EUV,中东敦豪国际航空,EuropeSky,Germany
+ET,ETH,埃塞俄比亚航空,Ethiopian Airlines,ET
+EU,UEA,成都航空,Chengdu Airlines,CN
+EV,ASQ,大西洋东南航空,Atlantic Southeast Airlines,United States
+EW,EWG,欧洲之翼,Eurowings,DE
+EY,ETD,阿提哈德航空,Etihad Airways,AE
+EZ,EIA,斯堪的纳维亚太阳航空,Evergreen International Airlines,United States
+F1,FBL,,Fly Brasil,Brazil
+F7,BBO,Baboo航空,Flybaboo,Switzerland
+F9,FFT,边疆航空,Frontier Airlines,United States
+FB,LZB,保加利亚航空,Bulgaria Air,Bulgaria
+FC,WBA,芬兰通勤航空,Finncomm Airlines,Finland
+FD,AIQ,泰国亚洲航空,Thai AirAsia,TH
+FF,FRF,宝塔航空,Fly France,France
+FG,AFG,阿里亚纳阿富汗航空,Ariana Afghan Airlines,Afghanistan
+FH,FHI,富图拉国际航空,FlyHigh Airlines Ireland (FH),Ireland
+FI,ICE,冰岛航空,Icelandair,Iceland
+FJ,FJI,太平洋航空,Air Pacific,Fiji
+FK,WTA,,Africa West,Togo
+FL,TRS,穿越航空,AirTran Airways,United States
+FM,CSH,上海航空,Shanghai Airlines,CN
+FO,ATM,塔斯马尼亚航空,Airlines Of Tasmania,Australia
+FP,FRE,鵜鶘航空,Freedom Air,United States
+FQ,TCW,阿鲁巴航空,Thomas Cook Airlines,Belgium
+FR,RYR,瑞安航空,Ryanair,IE
+FS,STU,印尼快捷航空,Servicios de Transportes A,Argentina
+FT,SRH,暹粒国际航空,Siem Reap Airways,Cambodia
+FU,FXX,滨海航空公司,Felix Airways,Yemen
+FV,SDM,罗西亚航空,Rossiya-Russian Airlines,Russia
+FW,IBX,IBEX航空,Ibex Airlines,Japan
+FX,FOX,联邦快递航空,FOX Linhas Aereas,Brazil
+FY,FFM,飞螢航空,Firefly,Malaysia
+FZ,FDB,迪拜航空,flydubai,AE
+G0,GHB,加纳国际航空,Ghana International Airlines,Ghana
+G3,CIX,高尔航空,City Connexion Airlines,Burundi
+G3,GLO,高尔航空,Gol Transportes Aéreos,Brazil
+G3,SEH,高尔航空,Sky Express,Greece
+G4,AAY,贵州航空,Allegiant Air,United States
+G5,HXA,华夏航空,China Express Airlines,CN
+G7,GJS,GoJet航空,GoJet Airlines,United States
+G8,GOW,靛蓝航空,Go Air,India
+G9,ABY,阿拉伯航空,Air Arabia,United Arab Emirates
+GA,GIA,印度尼西亚鹰航,Garuda Indonesia,ID
+GB,BZE,ABX航空,BRAZIL AIR,Brazil
+GE,TNA,复兴航空,TransAsia Airways,Taiwan
+GF,GBA,海湾航空,Gulf Air Bahrain,Bahrain
+GG,GUY,Sky Lease货运,Air Guyane,French Guiana
+GH,GLP,格罗巴斯航空,Globus,Russia
+GI,IKA,幾内亚航空,Itek Air,Kyrgyzstan
+GJ,CDC,长龙航空,Loong Air,CN
+GL,GRL,格陵兰航空,Air Greenland,Denmark
+GM,GER,斯洛伐克航空,German International Air Lines,Germany
+GO,KZU,ULS货运航空,Kuzu Airlines Cargo,Turkey
+GP,GDR,帛琉泛太平洋航空,Gadair European Airlines,Spain
+GR,AUR,双子星货运航空,Aurigny Air Services,United Kingdom
+GS,GCR,天津航空,Tianjin Airlines,CN
+GT,CGH,桂林航空,Air Guilin,CN
+GV,ARF,格兰特航空,Aero Flight,Germany
+GW,KIL,库班航空,Kuban Airlines,Russia
+GX,CBG,北部湾航空,GX Airlines,CN
+GY,GBK,多彩贵州航空,Gabon Airlines,Gabon
+GZ,RAR,拉罗汤加航空,Air Rarotonga,Cook Islands
+H2,SKU,智利天空航空,Sky Airline,Chile
+H5,RSY,马加丹航空,I-Fly,Russia
+H6,HAG,哈赫兰航空,Hageland Aviation Services,United States
+H8,KHB,秘鲁天空航空,Dalavia,Russia
+HA,HAL,夏威夷航空,Hawaiian Airlines,US
+HC,HYM,狩獵者航空运输,Himalayan Airlines,Nepal
+HD,ADO,荷兰航空 (1984-2004年),Hokkaido International Airlines,Japan
+HE,LGW,德国航空,Luftfahrtgesellschaft Walter,Germany
+HF,HLF,科特迪瓦航空,Hapagfly,Germany
+HG,NLY,尼基航空,Niki,Austria
+HH,AHO,汉堡航空,Air Hamburg (AHO),Germany
+HM,SEY,塞舌尔航空,Air Seychelles,Seychelles
+HN,HNX,重型货运航空,Hankook Airline,South Korea
+HO,DKH,吉祥航空,Juneyao Airlines,CN
+HP,AWE,罂粟花航空,America West Airlines,United States
+HT,IMP,地平线航空,Hellenic Imperial Airways,Greece
+HU,CHH,海南航空,Hainan Airlines,CN
+HV,TRA,泛航航空,Transavia Holland,Netherlands
+HW,FHE,冰岛快捷航空,Hello,Switzerland
+HX,CRK,香港航空,Hong Kong Airlines,HK
+HY,UZB,乌兹别克斯坦航空,Uzbekistan Airways,Uzbekistan
+HZ,SOZ,阿芙罗拉航空,Sat Airlines,Kazakhstan
+I2,IBS,伊比利亚快捷航空,Iberia Express,Spain
+I5,IDS,马里航空 (2005),Indonesia Sky,Indonesia
+I6,MXI,天眼航空,MexicanaLink,Mexico
+I7,PMW,巴拉山航空,Paramount Airways,India
+I9,AEY,意大利航空 （Air Italy）,Air Italy,Italy
+I9,IBU,意大利航空 （Air Italy）,Indigo,United States
+IA,IAW,伊拉克航空,Iraqi Airways,Iraq
+IB,IBE,伊比利亚航空,Iberia,ES
+IC,IAC,印度人航空,Indian Airlines,India
+ID,ITK,巴泽航空,Interlink Airlines,South Africa
+IE,SOL,所罗门航空,Solomon Airlines,Solomon Islands
+IF,ISW,德意志民主共和国国际航空公司,Islas Airways,Spain
+IG,ISS,新意大利航空,Meridiana,Italy
+II,UWW,IBC航空,LSM International,Russia
+IJ,SJO,春秋航空日本,Spring Airlines Japan,Japan
+IK,ITX,基里巴斯航空,Imair Airlines,Azerbaijan
+IN,MAK,马其顿航空,MAT Macedonian Airlines,Macedonia
+IO,IAA,伊尔库茨克航空,Indonesian Airlines,Indonesia
+IP,ISX,天空女神航空,Island Spirit,Iceland
+IQ,AUB,奥格斯堡航空,Augsburg Airways,Germany
+IR,IRA,伊朗航空,Iran Air,Iran
+IT,TTW,台湾虎航,Tigerair Taiwan,TW
+IV,JET,喷气美国航空,Wind Jet,Italy
+IW,WON,AOM法国航空公司,Wings Air,Indonesia
+IX,AXB,印度航空快运,Air India Express,India
+IY,IYE,也门航空,Yemenia,Yemen
+IZ,AIZ,阿基亚以色列航空,Arkia Israel Airlines,Israel
+J2,AHY,阿塞拜疆航空,Azerbaijan Airlines,Azerbaijan
+J3,PLR,西北航空,Northwestern Air,Canada
+J8,BVT,成功航空,Berjaya Air,Malaysia
+J9,JZR,半岛航空,Jazeera Airways,Kuwait
+JA,BON,波斯尼亚和黑塞哥维那航空,Air Bosna,Bosnia and Herzegovina
+JB,JBA,直升噴射,Helijet,Canada
+JC,JEX,日本空中通勤,JAL Express,Japan
+JD,CBJ,首都航空,Beijing Capital Airlines,CN
+JE,MNO,芒果航空,Mango,South Africa
+JF,JAF,亚洲噴射航空,Jetairfly,Belgium
+JI,MDW,中路航空,Midway Airlines,United States
+JJ,TAM,巴西天马航空,TAM Brazilian Airlines,Brazil
+JK,JKK,西班牙航空,Spanair,Spain
+JL,JAL,日本航空,Japan Airlines,JP
+JM,AJM,牙买加航空,Air Jamaica,Jamaica
+JN,XLA,英国特大航空,Excel Airways,United Kingdom
+JO,JAZ,捷時航空,JALways,Japan
+JP,ADR,亚德里亚航空,Adria Airways,Slovenia
+JQ,JST,捷星航空,Jetstar,AU
+JR,JOY,幸福航空,Joy Air,China
+JS,KOR,高丽航空,Air Koryo,Democratic People's Republic of Korea
+JT,LNI,狮子航空,Lion Mentari Airlines,Indonesia
+JU,ASL,塞尔维亚航空,Air Serbia,Serbia
+JV,BLS,贝尔斯金航空,Bearskin Lake Air Service,Canada
+JW,APW,飞箭航空,Arrow Air,United States
+JX,SJX,星宇航空,STARLUX Airlines,TW
+JY,AXZ,楚克-卡可斯航空,Aereonautica militare,Italy
+JZ,SKX,天路快运,Skyways Express,Sweden
+K1,KOQ,,Kostromskie avialinii,Russia
+K2,ELO,,Eurolot,Poland
+K5,SQH,海港航空,SeaPort Airlines,United States
+K7,KBR,嘎莫萨航空,KoralBlue Airlines,Egypt
+KA,HDA,国泰港龙航空,Dragonair,DRAGON
+KB,DRK,不丹皇家航空,Druk Air,Bhutan
+KC,KZR,阿斯塔纳航空,Air Astana,Kazakhstan
+KD,KNI,KAL星空航空,KD Avia,Russia
+KE,KAL,大韩航空,Korean Air,KR
+KF,BLF,蓝天航空,Blue1,Finland
+KG,RAW,海鸥货运,Royal Airways,United States
+KH,KHK,Trans執行航空公司,Kharkiv Airlines,Ukraine
+KI,DHI,亚當航空,Adam Air,Indonesia
+KJ,LAJ,仁川航空,British Mediterranean Airways,United Kingdom
+KK,KKK,环子午线航空货运,Atlasjet,Turkey
+KL,KLM,荷兰皇家航空,KLM,NL
+KM,AMC,马耳他航空,Air Malta,Malta
+KN,CUA,中国联合航空,China United Airlines,CN
+KO,AER,阿拉斯加中部快捷,Alaska Central Express,United States
+KP,DWA,ASKY航空,Dense Airways,United States
+KQ,KQA,肯尼亚航空,Kenya Airways,Kenya
+KR,CWK,柬埔寨航空 (2017年),Comores Airlines,Comoros
+KS,PEN,PenAir航空,Peninsula Airways,United States
+KT,VKJ,柬埔寨亚洲航空,VickJet,France
+KU,KAC,科威特航空,Kuwait Airways,Kuwait
+KV,MVD,现代航空运输,Kavminvodyavia,Russia
+KX,CAY,开曼航空,Cayman Airways,Cayman Islands
+KY,KNA,昆明航空,Kunming Airlines,CN
+L3,LTO,DHL瓜地马拉,LTU Austria,Austria
+L4,LJJ,黎巴嫩之翼,Luchsh Airlines,Russia
+L5,LTR,大西洋輔助航空,Lufttransport,Norway
+L6,MAI,茅利塔尼亚国际航空,Mauritania Airlines International,Mauritania
+L8,LBL,非洲民航,Line Blue,Germany
+LA,LAN,南美航空,LATAM Airlines,CL
+LC,VLO,湖心航空,Varig Log,Brazil
+LE,LTY,,Liberty Airways,United States
+LF,NDC,寮国中央航空,FlyNordic,Sweden
+LG,LGL,卢森堡航空,Luxair,Luxembourg
+LH,DLH,汉莎航空,Lufthansa,DE
+LI,LIA,背风群岛航空公司,Leeward Islands Air Transport,Antigua and Barbuda
+LJ,JNA,真航空,Jin Air,KR
+LK,LXR,卢克索航空,Air Luxor,Portugal
+LM,LAM,安的列斯航空,Linhas A,Mozambique
+LN,LAA,狮子航空,Libyan Arab Airlines,Libya
+LO,LOT,波兰航空,LOT Polish Airlines,PL
+LP,LPE,秘鲁国家航空,LAN Peru,Peru
+LQ,LMM,幾内亚航空货运,LCM AIRLINES,Russia
+LR,LRC,哥斯大黎加哥伦比亚航空,LACSA,Costa Rica
+LS,EXS,里尔机场,Jet2.com,United Kingdom
+LT,LTU,LTU国际航空,Air Lituanica,Lithuania
+LU,LXP,蓮花航空,LAN Express,Chile
+LV,LBC,美佳航空,Albanian Airlines,Albania
+LW,NMI,太平洋之翼航空,Pacific Wings,United States
+LX,SWR,瑞士国际航空,SWISS,CH
+LY,ELY,以色列航空,El Al Israel Airlines,Israel
+M3,TUS,拉塔姆．巴西货运航空,ABSA - Aerolinhas Brasileiras,Brazil
+M5,KEN,肯莫尔航空,Kenmore Air,United States
+M7,MAA,马斯航空,MasAir,Mexico
+M8,TNU,翎亚航空,TransNusa Air,Indonesia
+M9,MSI,莫迪汉莎航空,Motor Sich,Ukraine
+MA,MAH,匈牙利航空,Malév,Hungary
+MB,MNB,MNG航空,MNG Airlines,Turkey
+MD,MDG,马达加斯加航空,Air Madagascar,Madagascar
+ME,MEA,中东航空,Middle East Airlines,Lebanon
+MF,CXA,厦门航空,XiamenAir,CN
+MH,MAS,马来西亚航空,Malaysia Airlines,MY
+MI,SLK,胜安航空,SilkAir,Singapore
+MJ,LPR,阿根廷私人航空,L,Argentina
+MK,MAU,毛里裘斯航空,Air Mauritius,Mauritius
+ML,MAV,地中海航空,Maldivo Airlines,Maldives
+MM,APJ,乐桃航空,Peach Aviation,JP
+MN,CAW,库鲁拉航空,Comair,South Africa
+MO,AUH,阿拉伯联合酋长国总統专机,Abu Dhabi Amiri Flight,United Arab Emirates
+MP,MPH,马丁航空,Martinair,Netherlands
+MQ,EGF,特使航空,American Eagle Airlines,United States
+MR,OME,毛里塔尼亚航空,Homer Air,Germany
+MS,MSR,埃及航空,EgyptAir,EG
+MT,TCX,托马斯库克航空,Thomas Cook Airlines,United Kingdom
+MU,CES,中国东方航空,China Eastern Airlines,CN
+MW,MYD,莫哥里里航空,Maya Island Air,Belize
+MX,MXA,墨西哥航空,Mexicana de Aviaci,Mexico
+MY,MWA,中西航空,Midwest Airlines (Egypt),Egypt
+MZ,MNA,天草航空,Merpati Nusantara Airlines,Indonesia
+N5,SGY,诺利诺航空,Skagway Air Service,United States
+N8,NCR,国家货运航空,National Air Cargo,United States
+NB,SNB,斯特林航空,Sterling Airlines,Denmark
+NC,NJS,北部中央航空,National Jet Systems,Australia
+NE,ESK,欧洲天空航空公司,SkyEurope,Slovakia
+NF,AVN,万那杜航空,Air Vanuatu,Vanuatu
+NG,LDA,勞达航空,Lauda Air,Austria
+NH,ANA,全日空,All Nippon Airways,JP
+NI,PGA,葡萄牙利亚航空,Portugalia,Portugal
+NJ,NGB,北欧国际航空,Nordic Global Airlines,Finland
+NK,NKS,精神航空,Spirit Airlines,United States
+NL,SAI,利比里亚航空 (1974-1990年),Shaheen Air International,Pakistan
+NM,DRD,马德里航空,Air Madrid,Spain
+NN,MOV,VIM航空,VIM Airlines,Russia
+NP,NIA,尼罗河航空,Nile Air,Egypt
+NQ,AJX,日本航空快运,Air Japan,JP
+NR,JTO,马克斯航空,Jettor Airlines,Hong Kong
+NS,HBH,河北航空,Hebei Airlines,CN
+NT,IBB,加那利航空,Binter Canarias,Spain
+NU,JTA,日本越洋航空,Japan Transocean Air,Japan
+NW,NWA,西北航空,Northwest Airlines,United States
+NX,AMU,澳门航空,Air Macau,MO
+NY,FXI,AI R ICELAND,Air Iceland,Iceland
+NZ,ANZ,新西兰航空,Air New Zealand,NZ
+O1,OAB,,Orbit Airlines Azerbaijan,Azerbaijan
+O6,ONE,巴西哥伦比亚航空,Oceanair,Brazil
+O7,OZJ,奥伦伯齐航空,Ozjet Airlines,Australia
+O8,OHK,马拉松航空,Oasis Hong Kong Airlines,Hong Kong
+OA,OAL,奥林匹克航空,Olympic Airlines,Greece
+OB,ASZ,玻利维亚航空,Astrakhan Airlines,Russia
+OD,MXD,马印航空,Malindo Air,Malaysia
+OF,FIF,芬兰航空有限公司,Air Finland,Finland
+OH,COM,商務航空,Comair,United States
+OI,ORC,东方空桥,Orchid Airlines,Australia
+OJ,OLA,牙买加飞天航空,Overland Airways,Nigeria
+OK,CSA,捷克航空,Czech Airlines,Czech Republic
+OL,OLT,东弗里斯兰航空,Ostfriesische Lufttransport,Germany
+OM,MGL,蒙古民用航空,MIAT Mongolian Airlines,Mongolia
+ON,RON,奥尔航空,Nauru Air Corporation,Nauru
+OO,SKW,天西航空,SkyWest,United States
+OP,PPL,印度飞马航空,Air Pegasus,India
+OQ,CQN,重庆航空,Chongqing Airlines,China
+OR,TFL,荷兰途易飞航空,Arkefly,Netherlands
+OS,AUA,奥地利航空,Austrian Airlines,AT
+OT,PEL,爱尔普利坎航空,Aeropelican Air Services,Australia
+OU,CTN,克罗地亚航空,Croatia Airlines,Croatia
+OV,ELL,爱沙尼亚航空,Estonian Air,Estonia
+OX,OEA,泰国东方航空,Orient Thai Airlines,Thailand
+OY,OAE,奥斯特拉尔航空,Omni Air International,United States
+OZ,AAR,韩亚航空,Asiana Airlines,KR
+P5,RPB,哥伦比亚巴拿马航空,AeroRep,Colombia
+P7,REP,俄罗斯天空航空,Regional Paraguaya,Paraguay
+P8,MKG,湄公航空,Air Mekong,Vietnam
+PA,IPV,蓝色航空,Parmiss Airlines (IPV),Iran
+PC,PGT,飞马航空,Pegasus Airlines,TR
+PD,POE,波特航空,Porter Airlines,Canada
+PE,AEL,欧罗巴航空,Air Europe,Italy
+PG,BKP,佩兰吉航空,Bangkok Airways,Thailand
+PH,PAO,丹麦泛航航空,Polynesian Airlines,Samoa
+PI,PDT,極地航空,Piedmont Airlines (1948-1989),United States
+PJ,SPM,圣皮埃尔航空,Air Saint Pierre,France
+PK,PIA,巴基斯坦国际航空,Pakistan International Airlines,Pakistan
+PL,PLI,秘鲁航空,Aeroper,Peru
+PM,TOS,加那利亚航空,Tropic Air,Belize
+PN,CHB,西部航空,West Air,CN
+PO,FPT,极地货运航空,FlyPortugal,Portugal
+PQ,LOO,SkyUp航空,LSM Airlines,Russia
+PR,PAL,菲律宾航空,Philippine Airlines,PH
+PS,AUI,太平洋西南航空,Ukraine International Airlines,Ukraine
+PU,PUA,加超航空,PLUNA,Uruguay
+PV,PNR,拉脱维亚航空,PAN Air,Spain
+PW,PRF,西太平洋航空,Precision Air,Tanzania
+PX,ANG,新几内亚航空,Air Niugini,Papua New Guinea
+PY,SLM,苏里南航空,Surinam Airways,Suriname
+PZ,LAP,巴拉圭航空,TAM Mercosur,Paraguay
+Q3,QER,,SOCHI AIR CHATER,Russia
+Q4,SAE,斯威士兰快运航空,SOCHI AIR EXPRESS,Russia
+Q5,MLA,,40-Mile Air,United States
+Q6,CDP,哥斯大黎加沃拉里斯航空,Aero Condor Peru,Peru
+Q8,PEC,剛果运输航空,Pacific East Asia Cargo Airlines,Philippines
+Q9,NAK,,Arik Niger,Niger
+QB,GFG,格什姆岛航空,Georgian National Airlines,Georgia
+QD,DOB,环巴西航空,Dobrolet,Russia
+QF,QFA,澳洲航空,Qantas,AU
+QH,FLZ,佛罗里达航空,Air Florida,United States
+QI,CIM,辛伯斯特林航空,Cimber Air,Denmark
+QK,JZA,新斯科特航空,Air Canada Jazz,Canada
+QL,RLN,拉賽尔航空,Aero Lanka,Sri Lanka
+QM,AML,马拉维航空,Air Malawi,Malawi
+QO,OGN,快捷航空,Origin Pacific Airways,New Zealand
+QQ,UTY,雷诺航空,Alliance Airlines,Australia
+QR,QTR,卡塔尔航空,Qatar Airways,QA
+QS,TVS,捷克旅游服务航空,Travel Service,Czech Republic
+QT,TPA,哥伦比亚航空货运,TAMPA,Colombia
+QU,UGX,UTair乌克兰,East African,Uganda
+QV,LAO,老挝航空,Lao Airlines,Lao Peoples Democratic Republic
+QW,BWG,德国蓝翼航空,Blue Wings,Germany
+QX,QXE,地平线航空,Horizon Air,United States
+QZ,AWQ,印尼亚洲航空,Indonesia AirAsia,Indonesia
+R2,ORB,奥伦航空,Orenburg Airlines,Russia
+R3,SYL,雅库茨克航空,Aircompany Yakutia,Russia
+R5,MAC,约旦航空,Malta Air Charter,Malta
+R7,OCA,阿莎卡航空,Aserca Airlines,Venezuela
+R8,RRJ,国營吉尔吉斯航空,AirRussia,Russia
+RA,RNA,瑞延航空,Nepal Airlines,Nepal
+RB,SYR,叙利亚航空,Syrian Arab Airlines,Syrian Arab Republic
+RC,FLI,大西洋航空,Atlantic Airways,Faroe Islands
+RD,RYN,,Ryan International Airlines,United States
+RE,REA,阿伦航空,Aer Arann,Ireland
+RF,FWL,佛罗里达西部国际航空,Florida West International Airways,United States
+RG,VRN,罗塔纳噴射航空,VRG Linhas Aereas,Brazil
+RH,RPH,罗德西亚航空,Republic Express Airlines,Indonesia
+RI,MDL,曼达拉航空,Mandala Airlines,Indonesia
+RJ,RJA,皇家约旦航空,Royal Jordanian,Jordan
+RK,RKA,非洲航空 (1961-2002年),Air Afrique,Ivory Coast
+RL,RFJ,皇家金边航空,Royal Falcon,Jordan
+RM,RNY,季利占斯航空,Rainbow Air US,United States
+RN,RAB,曙光航空,Rainbow Air (RAI),United States
+RO,ROT,罗马尼亚航空,Tarom,Romania
+RP,CHQ,肖托夸航空,Chautauqua Airlines,United States
+RQ,KMF,卡姆航空,Kam Air,Afghanistan
+RR,RXR,英国皇家空军,REXAIR VIRTUEL,France
+RS,SKV,天空区域航空,Sky Regional,Canada
+RU,RUE,空桥货运航空,Rainbow Air Euro,United Kingdom
+RV,CPN,加拿大胭脂航空,Caspian Airlines,Iran
+RW,RPA,休斯西部航空,Republic Airlines,United States
+RX,RPO,利雅得航空,Rainbow Air Polynesia,United States
+RY,RAY,江西航空,Rainbow Air Canada,Canada
+S0,SAL,,Spike Airlines,United States
+S2,RSH,东弗里斯兰航空,Air Sahara,India
+S3,BBR,圣巴巴拉航空,Santa Barbara Airlines,Venezuela
+S4,RZO,亚速尔航空,SATA International,Portugal
+S5,TCF,小星球航空,Shuttle America,United States
+S7,SBI,西伯利亚航空,S7 Airlines,Russia
+S8,SBD,天空首都航空,Snowbird Airlines,Finland
+SA,SAA,南非航空,South African Airways,South Africa
+SB,ACI,喀里多尼亚航空,Air Caledonie International,France
+SC,CDG,山东航空,Shandong Airlines,CN
+SD,SUD,苏丹航空,Sudan Airways,Sudan
+SE,SEU,欧洲货运航空,XL Airways France,France
+SG,SEJ,森帕蒂航空,Spicejet,India
+SH,SHA,洪都拉斯航空,Sharp Airlines,Australia
+SI,SIH,苏西航空,Skynet Airlines,Ireland
+SJ,SJY,三佛齐航空,Sriwijaya Air,Indonesia
+SK,SAS,北欧航空,Scandinavian Airlines,SE
+SM,MNP,马尼拉精神航空,Spirit of Manila Airlines,Philippines
+SN,BEL,布鲁塞尔航空,Brussels Airlines,BE
+SO,SLC,太阳航空,Salsa d\\'Haiti,Haiti
+SP,SAT,通過航空,SATA Air Acores,Portugal
+SQ,SIA,新加坡航空,Singapore Airlines,SG
+SS,CRL,科西嘉国际航空,Corsairfly,France
+ST,GMI,仰光航空,Germania,Germany
+SU,AFL,俄罗斯航空,Aeroflot,RU
+SV,SVA,沙特阿拉伯航空,Saudia,SA
+SW,NMB,纳米比亚航空,Air Namibia,Namibia
+SY,SCX,天空航空,Sun Country Airlines,United States
+T2,TCG,蓮花航空,Thai Air Cargo,Thailand
+T3,EZE,英国东方航空,Eastern Airways,United Kingdom
+T4,HEJ,希腊捷特航空,Hellas Jet,Greece
+T5,TUA,土库曼斯坦航空,Turkmenistan Airlines,Turkmenistan
+T7,TJT,泛全球航空公司,Twin Jet,France
+TA,TAT,塔斯航空,Grupo TACA,Costa Rica
+TB,TBZ,捷特飞航空,TrasBrasil,Brazil
+TC,ATC,坦桑尼亚航空,Air Tanzania,Tanzania
+TD,LUR,欧洲亚特兰提斯航空,Atlantis European Airways,Armenia
+TE,LIL,空中的士,FlyLal,Lithuania
+TF,SCW,马尔默航空,Malmö Aviation,Sweden
+TG,THA,泰国国际航空,Thai Airways,TH
+TH,THS,泰国航空,TransBrasil Airlines,Brazil
+TI,THI,德克萨斯国际航空,TransHolding,Brazil
+TJ,TJA,秘鲁国营航空,T.J. Air,United States
+TK,THY,土耳其航空,Turkish Airlines,TR
+TL,ANO,北方航空,Airnorth,Australia
+TL,TMA,北方航空,Trans Mediterranean Airlines,Lebanon
+TN,THT,大溪地航空,Air Tahiti Nui,France
+TO,TVF,总統航空,Transavia France,France
+TP,TAP,葡萄牙航空,TAP Air Portugal,PT
+TQ,TXW,串联航空,Texas Wings,United States
+TR,TGW,酷航,Scoot,SG
+TS,TSC,加拿大越洋航空,Air Transat,Canada
+TU,TAR,突尼斯航空,Tunisair,Tunisia
+TV,TBA,西藏航空,Tibet Airlines,CN
+TW,TWB,德威航空,T'way Air,KR
+TX,FWI,加勒比海航空,Air Caraïbes,France
+TY,IWD,喀里多尼亚空中运输,Iberworld,Spain
+TZ,SCO,环美航空,Scoot,Singapore
+U1,ABI,,Aviabus,Russia
+U2,EZY,易捷航空,easyJet,GB
+U3,AIA,艾维斯航空,Avies,Estonia
+U4,PMT,佛陀航空,PMTair,Cambodia
+U5,GWY,卡妮娜航空,USA3000 Airlines,United States
+U6,SVR,乌拉尔航空,Ural Airlines,Russia
+U8,RNV,亚美尼亚航空,Armavia,Armenia
+U9,TAK,韃靼斯坦航空,Tatarstan Airlines,Russia
+UA,UAL,美国联合航空,United Airlines,US
+UB,UBA,全球货运航空,Myanma Airways,Myanmar
+UD,HER,六角航空,Hex'Air,France
+UE,NAS,纳赛尔航空,Nasair,Eritrea
+UF,UKM,乌克兰地中海航空,UM Airlines,Ukraine
+UG,TUI,突尼斯航空快运,Tuninter,Tunisia
+UI,ECA,奥金航空,Eurocypria Airlines,Cyprus
+UJ,LMU,马格尼查特斯航空,AlMasria Universal Airlines,Egypt
+UK,VTI,维斯塔拉航空,Air Vistara,India
+UL,ALK,斯里兰卡航空,SriLankan Airlines,Sri Lanka
+UM,AZW,津巴布韋航空,Air Zimbabwe,Zimbabwe
+UN,TSO,俄罗斯全祿航空,Transaero Airlines,Russia
+UO,HKE,香港快运航空,HK Express,HK
+UP,BHS,巴哈马航空,Bahamasair,Bahamas
+UQ,CUH,乌鲁木齐航空,Urumqi Air,CN
+US,USA,全美航空,US Airways,United States
+UT,UTA,UTair航空,UTair Aviation,Russia
+UU,REU,南方航空 (留尼旺),Air Austral,France
+UX,AEA,欧罗巴航空,Air Europa,Spain
+UZ,BRQ,布拉克航空,El-Buraq Air Transport,Libya
+V0,VCV,委内瑞拉航空,Conviasa,Venezuela
+V1,VIA,委内瑞拉国际航空,VIA Líneas Aéreas,Argentina
+V2,RBY,,Vision Airlines (V2),United States
+V3,KRP,卡帕特航空,Carpatair,Romania
+V7,VOE,塞内加尔国际航空公司,VOLOTEA Airways,Spain
+V8,VAS,横越货运航空公司,ATRAN Cargo Airlines,Russian Federation
+V9,HCW,欧洲凡斯航空,Star1 Airlines,Lithuania
+VA,VOZ,维珍澳大利亚航空,Virgin Australia,AU
+VE,VLE,委内瑞拉社会航空,Volare Airlines,Italy
+VF,VLU,阿纳多卢航空,Valuair,Singapore
+VG,VLM,暹罗航空,VLM Airlines,Belgium
+VH,VNP,维瓦哥伦比亚航空,Virgin Pacific,Fiji
+VI,VDA,伏尔加-第聶伯航空,Volga-Dnepr Airlines,Russia
+VJ,VJC,越捷航空,VietJet Air,VN
+VK,VGN,通加鲁航空,Virgin Nigeria Airways,Nigeria
+VL,VIM,VIA航空,Air VIA,Bulgaria
+VN,HVN,越南航空,Vietnam Airlines,VN
+VO,TYR,蒂罗林航空,Tyrolean Airways,Austria
+VP,VSP,印度支那航空,VASP,Brazil
+VQ,VKH,诺沃航空,Viking Hellas,Greece
+VR,TCV,TACV佛得角航空,TACV,Portugal
+VS,VIR,维珍航空,Virgin Atlantic,GB
+VT,VTA,塔希提航空,Air Tahiti,French Polynesia
+VU,VUN,科特迪瓦航空,Air Ivoire,Ivory Coast
+VV,AEW,空中世界航空,Aerosvit Airlines,Ukraine
+VW,TAO,墨西哥空海航空,Aeromar,Mexico
+VX,VRD,哥伦比亚中央航空公司,Virgin America,United States
+VY,FOS,伏林航空,Formosa Airlines,Taiwan
+VY,VLG,伏林航空,Vueling Airlines,Spain
+VZ,MYT,泰国越捷航空,MyTravel Airways,United Kingdom
+W3,WSS,阿瑞克航空,World Scale Airlines,United States
+W4,WER,LC秘鲁航空,AeroWorld,Russia
+W5,IRM,马汉航空,Mahan Air,Iran
+W6,WZZ,威兹航空,Wizz Air,Hungary
+W9,JAB,阿贝拉格航空,Air Bagan,Myanmar
+WA,KLC,荷兰皇家城市短途航空,KLM Cityhopper,Netherlands
+WA,WAL,荷兰皇家城市短途航空,Western Airlines,United States
+WB,RWD,卢旺达航空,Rwandair Express,Rwanda
+WC,ISV,洪都拉斯哥伦比亚航空,Islena De Inversiones,Honduras
+WD,AAN,沃德航空,Amsterdam Airlines,Netherlands
+WF,WIF,维德罗,Widerøe,Norway
+WJ,WEB,,WebJet Linhas A,Brazil
+WK,EDW,雪絨花航空,Edelweiss Air,Switzerland
+WN,SWA,西南航空,Southwest Airlines,US
+WO,WOA,Swoop航空,World Airways,United States
+WP,MKU,海岛航空,Island Air (WP),United States
+WQ,PQW,,PanAm World Airways,United States
+WR,WEN,西捷航空快运,WestJet Encore,Canada
+WS,WJA,西捷航空,WestJet,CA
+WU,WAU,乌克兰维兹航空,Wizz Air Ukraine,Ukraine
+WV,SWV,,Swe Fly,Sweden
+WW,BMI,Bmibaby航空,bmibaby,United Kingdom
+WX,BCY,城捷航空,CityJet,Ireland
+WY,OMA,阿曼航空,Oman Air,Oman
+WZ,RWZ,红翼航空,Red Wings,Russia
+X3,HLX,TUIfly,TUIfly,Germany
+X5,OTJ,阿非利加角航空,Fly Romania,Romania
+XA,XAU,ARINC,XAIR USA,United States
+XB,NXB,,NEXT Brasil,Brazil
+XE,BTA,韩国快运航空,ExpressJet,United States
+XF,VLK,海参崴航空,Vladivostok Air,Russia
+XG,CLI,点擊航空,Calima Aviacion,Spain
+XJ,MES,泰国亚洲航空长途,Mesaba Airlines,United States
+XK,CCM,科西嘉航空,Corse-Mediterranee,France
+XL,LNE,厄瓜多尔南美航空,Aerolane,Ecuador
+XM,SMX,澳航快遞,Alitalia Express,Italy
+XO,LTE,里约航空,LTE International Airways,Spain
+XP,XPT,Xtra 航空,XPTO,Portugal
+XQ,SXS,太阳快运,SunExpress,Turkey
+XT,AXL,天星航空,Air Exel,Netherlands
+XW,SXR,飞鸟酷航,Sky Express,Russia
+XX,GFY,,Greenfly,Spain
+XY,KNE,纳斯航空,Nas Air,Saudi Arabia
+Y4,VOI,Volaris航空,Volaris,Mexico
+Y5,AWA,金缅甸航空,Asia Wings,Kazakhstan
+Y8,MRS,金鹏航空,Marusya Airways,Russia
+Y9,IRK,基什航空,Kish Air,Iran
+YC,YCC,西航班机,Ciel Canadien,Canada
+YE,YEL,Yanda航空,Yellowtail,United States
+YL,LLM,泰国水晶航空,Yamal Airlines,Russia
+YM,MGX,黑山航空,Montenegro Airlines,Montenegro
+YO,TYS,摩纳哥直升机航空,TransHolding System,Brazil
+YS,RAE,FlightLink航空,Régional,France
+YV,ASH,Go！航空,Mesa Airlines,United States
+YW,ANE,诺斯特姆航空,Air Nostrum,Spain
+YX,MEP,中西部航空公司,Midwest Airlines,United States
+YY,VWA,,Virginwings,Germany
+YZ,YZZ,Alas-U航空,LSM AIRLINES,Russia
+Z3,SMJ,艾维特航空,Avient Aviation,Zimbabwe
+Z4,OOM,祖恩航空,Zoom Airlines,Canada
+Z5,IIR,,INAVIA Internacional,Argentina
+Z6,ZTT,第聶伯航空,ZABAIKAL AIRLINES,Russia
+Z8,AZN,亚马孫航空,Amaszonas,Bolivia
+ZA,CYD,阿维亚航空公司,Access Air,United States
+ZA,SUW,阿维亚航空公司,Interavia Airlines,Russia
+ZB,BUB,科摩罗国际航空,Air Bourbon,Reunion
+ZB,MON,科摩罗国际航空,Monarch Airlines,United Kingdom
+ZC,KGO,剛果航空,Korongo Airlines,Congo (Kinshasa)
+ZE,ESR,易斯达航空,Eastar Jet,South Korea
+ZG,VVM,格罗茲尼航空,Viva Macau,Macao
+ZH,CSZ,深圳航空,Shenzhen Airlines,CN
+ZI,AAF,阿祖尔天鹰座航空,Aigle Azur,France
+ZK,GLA,大湖航空,Great Lakes Airlines,United States
+ZL,RXA,区域快线,Regional Express,Australia
+ZM,IWA,玛纳斯航空,Apache Air,United States
+ZN,ZNA,赞比亚航空 (1964-1995年),Zenith International Airline,Thailand
+ZP,ZZZ,丝路航空,Zabaykalskii Airlines,Russia
+ZQ,LOC,纽西兰安捷航空,Locair,United States
+ZS,SMY,索林航空,Sama Airlines,Saudi Arabia
+ZV,VAX,威航,V Air,Taiwan
+ZW,AWI,威斯康辛航空公司,Air Wisconsin,United States
+ZX,ZXY,乔治亚航空,Japan Regio,Japan
+ZY,ADE,阿达航空,Ada Air,Albania

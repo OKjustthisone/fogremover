@@ -6,6 +6,64 @@ function toRad(deg: number): number {
   return (deg * Math.PI) / 180;
 }
 
+export function normalizeLon(lon: number): number {
+  return ((((lon + 180) % 360) + 360) % 360) - 180;
+}
+
+export function unwrapPolylineCoords(coords: Coord[], startAnchorLon?: number): Coord[] {
+  if (coords.length === 0) return [];
+  const out: Coord[] = [];
+  let prevLon: number;
+  if (typeof startAnchorLon === 'number') {
+    let firstLon = coords[0][1];
+    while (firstLon - startAnchorLon > 180) firstLon -= 360;
+    while (firstLon - startAnchorLon < -180) firstLon += 360;
+    out.push([coords[0][0], firstLon]);
+    prevLon = firstLon;
+  } else {
+    out.push([coords[0][0], coords[0][1]]);
+    prevLon = coords[0][1];
+  }
+
+  for (let i = 1; i < coords.length; i++) {
+    let lon = coords[i][1];
+    while (lon - prevLon > 180) lon -= 360;
+    while (lon - prevLon < -180) lon += 360;
+    out.push([coords[i][0], lon]);
+    prevLon = lon;
+  }
+  return out;
+}
+
+export function unwrapSegmentsContinuously(
+  segments: Coord[][],
+  anchorLon?: number,
+): Coord[][] {
+  let prevLon = anchorLon;
+  return segments.map((seg) => {
+    const unwrapped = unwrapPolylineCoords(seg, prevLon);
+    if (unwrapped.length > 0) {
+      prevLon = unwrapped[unwrapped.length - 1][1];
+    }
+    return unwrapped;
+  });
+}
+
+export function shiftCoordsLon(coords: Coord[], deltaLon: number): Coord[] {
+  return coords.map((c) => [c[0], c[1] + deltaLon]);
+}
+
+export function polylineCrossesDateline(unwrapped: Coord[]): boolean {
+  if (unwrapped.length === 0) return false;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  for (const c of unwrapped) {
+    if (c[1] < minLon) minLon = c[1];
+    if (c[1] > maxLon) maxLon = c[1];
+  }
+  return minLon < -180 || maxLon > 180 || (minLon < 0 && maxLon > 0 && maxLon - minLon > 180);
+}
+
 export function haversineM(a: Coord, b: Coord): number {
   const phi1 = toRad(a[0]);
   const phi2 = toRad(b[0]);
@@ -46,7 +104,7 @@ export function projectPointOntoPolyline(
   const mPerDegLon = mPerDegLat * cosLat;
 
   const toXY = (c: Coord): [number, number] => [
-    (c[1] - p[1]) * mPerDegLon,
+    normalizeLon(c[1] - p[1]) * mPerDegLon,
     (c[0] - p[0]) * mPerDegLat,
   ];
 

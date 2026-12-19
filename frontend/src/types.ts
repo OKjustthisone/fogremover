@@ -10,7 +10,17 @@ export type RouteProfile =
 
 export type ProfilePreference = 'auto' | RouteProfile;
 
-export type RouteStatus = 'rail_snapped' | 'manual' | 'straight_fallback';
+export type TransportType = 'train' | 'flight';
+
+export type FlightProfile = 'great_circle_smooth' | 'great_circle' | 'recorded';
+
+export type RouteStatus =
+  | 'rail_snapped'
+  | 'manual'
+  | 'straight_fallback'
+  | 'great_circle'
+  | 'smooth_curve'
+  | 'recorded';
 export type ExportFormat = 'gpx' | 'kml';
 
 export interface StationResult {
@@ -52,6 +62,10 @@ export interface StopInfo {
   lon: number | null;
   telecode: string | null;
   coord_source: 'cn_stations' | 'photon' | 'cache' | 'missing' | 'manual';
+  iata?: string | null;
+  icao?: string | null;
+  city?: string | null;
+  country?: string | null;
 }
 
 export interface TrainStopsResponse {
@@ -99,6 +113,11 @@ export interface TrainRouteResponse {
 export interface SegmentState extends TrainSegmentResult {
   viaPoints: Coord[];
   routing?: boolean;
+  flightProfile?: FlightProfile;
+  estimated_minutes?: number;
+  crosses_antimeridian?: boolean;
+  from_iata?: string | null;
+  to_iata?: string | null;
 }
 
 export interface ExportSegmentInput {
@@ -113,6 +132,7 @@ export interface ExportSegmentInput {
 export interface ExportTrackInput {
   name: string;
   date?: string;
+  transport?: TransportType;
   default_speed_kmh?: number;
   segments: ExportSegmentInput[];
 }
@@ -151,8 +171,96 @@ export interface RouteSnapshot {
   segments: SegmentState[];
 }
 
+export interface AirportResult {
+  iata: string;
+  icao: string;
+  name_zh: string;
+  name_en: string;
+  display_name: string;
+  city_zh: string;
+  city_en: string;
+  country: string;
+  type: string;
+  lat: number;
+  lon: number;
+  elevation_ft: number | null;
+}
+
+export interface FlightCandidate {
+  flight_code: string;
+  callsign_icao: string;
+  airline_name: string;
+  airline_iata: string;
+  airline_icao: string;
+  source: string;
+  stops: AirportResult[];
+  is_international: boolean;
+}
+
+export interface FlightSearchResponse {
+  query: string;
+  normalized_code: string;
+  callsign_icao: string;
+  airline_name: string;
+  candidates: FlightCandidate[];
+  notice: string | null;
+}
+
+export interface FlightSegmentResult {
+  id: string;
+  from_index: number;
+  to_index: number;
+  from_name: string;
+  to_name: string;
+  from_iata: string;
+  to_iata: string;
+  coordinates: Coord[];
+  distance_m: number;
+  estimated_minutes: number;
+  profile: FlightProfile;
+  status: RouteStatus;
+  crosses_antimeridian: boolean;
+  warning: string | null;
+}
+
+export interface FlightRouteResponse {
+  profile: FlightProfile;
+  total_distance_m: number;
+  total_estimated_minutes: number;
+  crosses_antimeridian: boolean;
+  segments: FlightSegmentResult[];
+}
+
+export interface FlightSegmentRouteResponse {
+  coordinates: Coord[];
+  distance_m: number;
+  estimated_minutes: number;
+  profile: FlightProfile;
+  actual_profile: FlightProfile;
+  status: RouteStatus;
+  crosses_antimeridian: boolean;
+  warning: string | null;
+}
+
+export interface FlightTrackParseResponse {
+  filename: string;
+  detected_format: 'gpx' | 'kml' | 'csv';
+  coordinates: Coord[];
+  distance_m: number;
+  estimated_minutes: number;
+  raw_point_count: number;
+  cleaned_point_count: number;
+  max_gap_m: number;
+  gaps_over_2km: number;
+  crosses_antimeridian: boolean;
+  origin_airport: AirportResult | null;
+  destination_airport: AirportResult | null;
+  warning: string | null;
+}
+
 export interface TripLeg {
   id: string;
+  transport: TransportType;
   title: string;
   trainCode: string;
   trainNo: string | null;
@@ -169,6 +277,22 @@ export interface TripLeg {
   candidates: TrainCandidate[];
   noticeMessage: string | null;
   initialSnapshot: RouteSnapshot | null;
+  airlineName?: string | null;
+  flightProfile?: FlightProfile;
+  flightCandidates?: FlightCandidate[];
+  isInternational?: boolean;
+  crossesAntimeridian?: boolean;
+}
+
+export interface FlightBatchItemState {
+  id: string;
+  rawLine: string;
+  flightCode: string;
+  airports: string[];
+  date: string;
+  status: 'pending' | 'loading' | 'done' | 'error';
+  message?: string;
+  legId?: string;
 }
 
 export interface BatchItemState {
@@ -206,4 +330,10 @@ export const PROFILE_LABELS: Record<RouteProfile, string> = {
 export const PROFILE_PREFERENCE_LABELS: Record<ProfilePreference, string> = {
   auto: '自动推荐（高铁走标准轨 / 普速走普速轨）',
   ...PROFILE_LABELS,
+};
+
+export const FLIGHT_PROFILE_LABELS: Record<FlightProfile, string> = {
+  great_circle_smooth: '平滑大圆航路（推荐，途经点圆滑过弯）',
+  great_circle: '分段大圆折线（exact SLERP）',
+  recorded: '实飞航迹（保留原始采样）',
 };

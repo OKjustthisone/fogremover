@@ -14,6 +14,7 @@ from app.models import (
     ExportRequest,
     ExportSegmentInput,
     ExportTrackInput,
+    TransportType,
 )
 
 EARTH_RADIUS_M = 6371008.8
@@ -41,6 +42,52 @@ class TrackPoint:
 class BuiltTrack:
     name: str
     points: list[TrackPoint]
+    transport: TransportType = "train"
+
+
+def _normalize_lon(lon: float) -> float:
+    return ((((lon + 180.0) % 360.0) + 360.0) % 360.0) - 180.0
+
+
+def _split_antimeridian_subsegments(points: list[TrackPoint]) -> list[list[TrackPoint]]:
+    if len(points) < 2:
+        return [points] if points else []
+
+    subsegments: list[list[TrackPoint]] = [[points[0]]]
+    for i in range(1, len(points)):
+        prev = subsegments[-1][-1]
+        curr = points[i]
+        lon_diff = curr.lon - prev.lon
+
+        if abs(lon_diff) > 180.0:
+            # Binary search along spherical geodesic for exact ±180° crossing
+            lo, hi = 0.0, 1.0
+            for _ in range(22):
+                mid = (lo + hi) * 0.5
+                _, mid_lon = interpolate_geodesic((prev.lat, prev.lon), (curr.lat, curr.lon), mid)
+                if (prev.lon >= 0.0 and mid_lon >= 0.0) or (prev.lon < 0.0 and mid_lon < 0.0):
+                    lo = mid
+                else:
+                    hi = mid
+            frac = (lo + hi) * 0.5
+            cross_lat, _ = interpolate_geodesic((prev.lat, prev.lon), (curr.lat, curr.lon), frac)
+            dt_s = max(0.0, (curr.time_utc - prev.time_utc).total_seconds())
+            t_cross = prev.time_utc + dt.timedelta(seconds=dt_s * frac)
+            if t_cross <= prev.time_utc:
+                t_cross = prev.time_utc + dt.timedelta(milliseconds=1)
+
+            exit_lon = 179.9999 if prev.lon >= 0.0 else -179.9999
+            enter_lon = -exit_lon
+
+            subsegments[-1].append(TrackPoint(lat=cross_lat, lon=exit_lon, time_utc=t_cross))
+            t_enter = t_cross + dt.timedelta(milliseconds=1)
+            if curr.time_utc < t_enter:
+                curr = TrackPoint(lat=curr.lat, lon=curr.lon, time_utc=t_enter + dt.timedelta(milliseconds=1))
+            subsegments.append([TrackPoint(lat=cross_lat, lon=enter_lon, time_utc=t_enter), curr])
+        else:
+            subsegments[-1].append(curr)
+
+    return [seg for seg in subsegments if len(seg) >= 2]
 
 
 def haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -144,6 +191,7 @@ def _interpolate_one_track(
     base_date: dt.date,
     max_gap_limit: float,
     default_speed_kmh: float,
+    transport: TransportType = "train",
 ) -> tuple[BuiltTrack, int, bool]:
     speed_mps = max(1.0, (default_speed_kmh * 1000.0) / 3600.0)
     default_start_utc = dt.datetime(
@@ -161,12 +209,14 @@ def _interpolate_one_track(
             continue
         raw_point_count += len(raw_coords)
 
-        dense_coords: list[Coord] = [(float(raw_coords[0][0]), float(raw_coords[0][1]))]
+        dense_coords: list[Coord] = [
+            (float(raw_coords[0][0]), _normalize_lon(float(raw_coords[0][1])))
+        ]
         cum_dist: list[float] = [0.0]
 
         for i in range(1, len(raw_coords)):
-            p1 = (float(raw_coords[i - 1][0]), float(raw_coords[i - 1][1]))
-            p2 = (float(raw_coords[i][0]), float(raw_coords[i][1]))
+            p1 = (float(raw_coords[i - 1][0]), _normalize_lon(float(raw_coords[i - 1][1])))
+            p2 = (float(raw_coords[i][0]), _normalize_lon(float(raw_coords[i][1])))
             d = haversine_m(p1[0], p1[1], p2[0], p2[1])
             if d > max_gap_limit:
                 steps = math.ceil(d / max_gap_limit)
@@ -224,7 +274,7 @@ def _interpolate_one_track(
         if track_points:
             cursor_time = track_points[-1].time_utc
 
-    return BuiltTrack(name=name, points=track_points), raw_point_count, all_wgs84_valid
+    return BuiltTrack(name=name, points=track_points, transport=transport), raw_point_count, all_wgs84_valid
 
 
 def build_interpolated_tracks(req: ExportRequest) -> tuple[list[BuiltTrack], ExportPreviewResponse]:
@@ -257,6 +307,7 @@ def build_interpolated_tracks(req: ExportRequest) -> tuple[list[BuiltTrack], Exp
             base_date=t_date,
             max_gap_limit=max_gap_limit,
             default_speed_kmh=t_speed,
+            transport=t_in.transport,
         )
         total_raw_points += raw_cnt
         if not valid:
@@ -278,16 +329,21 @@ def build_interpolated_tracks(req: ExportRequest) -> tuple[list[BuiltTrack], Exp
         if len(pts) < 2:
             all_continuous = False
             continue
+        subsegs = _split_antimeridian_subsegments(pts)
+        if not subsegs:
+            all_continuous = False
+            continue
         total_duration_s += max(0.0, (pts[-1].time_utc - pts[0].time_utc).total_seconds())
-        for i in range(1, len(pts)):
-            p_prev = pts[i - 1]
-            p_curr = pts[i]
-            d = haversine_m(p_prev.lat, p_prev.lon, p_curr.lat, p_curr.lon)
-            total_dist_m += d
-            if d > actual_max_gap_m:
-                actual_max_gap_m = d
-            if p_curr.time_utc < p_prev.time_utc:
-                monotonic = False
+        for sub in subsegs:
+            for i in range(1, len(sub)):
+                p_prev = sub[i - 1]
+                p_curr = sub[i]
+                d = haversine_m(p_prev.lat, p_prev.lon, p_curr.lat, p_curr.lon)
+                total_dist_m += d
+                if d > actual_max_gap_m:
+                    actual_max_gap_m = d
+                if p_curr.time_utc < p_prev.time_utc:
+                    monotonic = False
 
     if req.format == "gpx":
         rendered = render_gpx_multi(req.name, built_tracks, req.include_timestamps)
@@ -343,23 +399,25 @@ def render_gpx_multi(
 
     for trk in tracks:
         safe_trk_name = escape(trk.name.strip() or safe_doc_name)
+        subsegs = _split_antimeridian_subsegments(trk.points)
+        if not subsegs:
+            continue
         lines.extend([
             "  <trk>",
             f"    <name>{safe_trk_name}</name>",
-            "    <type>train</type>",
-            "    <trkseg>",
+            f"    <type>{trk.transport}</type>",
         ])
-        for pt in trk.points:
-            if include_timestamps:
-                lines.append(
-                    f'      <trkpt lat="{pt.lat:.6f}" lon="{pt.lon:.6f}"><time>{_format_utc(pt.time_utc)}</time></trkpt>'
-                )
-            else:
-                lines.append(f'      <trkpt lat="{pt.lat:.6f}" lon="{pt.lon:.6f}"/>')
-        lines.extend([
-            "    </trkseg>",
-            "  </trk>",
-        ])
+        for sub in subsegs:
+            lines.append("    <trkseg>")
+            for pt in sub:
+                if include_timestamps:
+                    lines.append(
+                        f'      <trkpt lat="{pt.lat:.6f}" lon="{pt.lon:.6f}"><time>{_format_utc(pt.time_utc)}</time></trkpt>'
+                    )
+                else:
+                    lines.append(f'      <trkpt lat="{pt.lat:.6f}" lon="{pt.lon:.6f}"/>')
+            lines.append("    </trkseg>")
+        lines.append("  </trk>")
 
     lines.extend(["</gpx>", ""])
     return "\n".join(lines)
@@ -390,17 +448,34 @@ def render_kml_multi(doc_name: str, tracks: list[BuiltTrack]) -> str:
     for idx, trk in enumerate(tracks):
         safe_trk_name = escape(trk.name.strip() or safe_doc_name)
         style_id = f"fogRoute{idx % len(KML_COLORS)}"
-        coord_text = " ".join(f"{pt.lon:.6f},{pt.lat:.6f},0" for pt in trk.points)
+        subsegs = _split_antimeridian_subsegments(trk.points)
+        if not subsegs:
+            continue
         lines.extend([
             "    <Placemark>",
             f"      <name>{safe_trk_name}</name>",
             f"      <styleUrl>#{style_id}</styleUrl>",
-            "      <LineString>",
-            "        <tessellate>1</tessellate>",
-            f"        <coordinates>{coord_text}</coordinates>",
-            "      </LineString>",
-            "    </Placemark>",
         ])
+        if len(subsegs) == 1:
+            coord_text = " ".join(f"{pt.lon:.6f},{pt.lat:.6f},0" for pt in subsegs[0])
+            lines.extend([
+                "      <LineString>",
+                "        <tessellate>1</tessellate>",
+                f"        <coordinates>{coord_text}</coordinates>",
+                "      </LineString>",
+            ])
+        else:
+            lines.append("      <MultiGeometry>")
+            for sub in subsegs:
+                coord_text = " ".join(f"{pt.lon:.6f},{pt.lat:.6f},0" for pt in sub)
+                lines.extend([
+                    "        <LineString>",
+                    "          <tessellate>1</tessellate>",
+                    f"          <coordinates>{coord_text}</coordinates>",
+                    "        </LineString>",
+                ])
+            lines.append("      </MultiGeometry>")
+        lines.append("    </Placemark>")
 
     lines.extend([
         "  </Document>",

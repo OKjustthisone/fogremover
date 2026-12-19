@@ -4,6 +4,8 @@ import {
   Trash2,
   Download,
   Upload,
+  Train,
+  Plane,
 } from 'lucide-react';
 import { TripLeg } from '../types';
 
@@ -50,7 +52,7 @@ export const TripBasketPanel: React.FC<TripBasketPanelProps> = ({
     <section className="panel" aria-labelledby="basket-panel-title">
       <div className="panel-heading-row">
         <h2 id="basket-panel-title" className="panel-title">
-          总行程列表 ({visibleLegs.length}/{legs.length} 趟)
+          总行程列表 ({visibleLegs.length}/{legs.length} 程)
         </h2>
         <span className="count-pill">{totalKm.toFixed(1)} km</span>
       </div>
@@ -92,11 +94,14 @@ export const TripBasketPanel: React.FC<TripBasketPanelProps> = ({
                 style={{ backgroundColor: leg.color }}
                 aria-hidden="true"
               />
+              <span className="basket-transport-icon" aria-hidden="true">
+                {leg.transport === 'flight' ? <Plane size={12} /> : <Train size={12} />}
+              </span>
               <button
                 type="button"
                 className="basket-main-btn"
                 onClick={() => onSelectLeg(leg.id)}
-                title="点击在地图上编辑此车次"
+                title={leg.transport === 'flight' ? '点击在地图上编辑此航班' : '点击在地图上编辑此车次'}
               >
                 <span className="basket-title-line">
                   <span className="basket-leg-title">{leg.title}</span>

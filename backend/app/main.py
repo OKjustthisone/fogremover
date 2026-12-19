@@ -11,8 +11,16 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.models import (
+    AirportResult,
     ExportPreviewResponse,
     ExportRequest,
+    FlightRouteRequest,
+    FlightRouteResponse,
+    FlightSearchResponse,
+    FlightSegmentRouteRequest,
+    FlightSegmentRouteResponse,
+    FlightTrackParseRequest,
+    FlightTrackParseResponse,
     SegmentRouteRequest,
     SegmentRouteResponse,
     StationResult,
@@ -20,6 +28,13 @@ from app.models import (
     TrainRouteResponse,
     TrainSearchResponse,
     TrainStopsResponse,
+)
+from app.services.airports import AirportStore
+from app.services.flight_lookup import FlightLookupService
+from app.services.flight_router import (
+    parse_flight_track_file,
+    route_flight,
+    route_flight_segment,
 )
 from app.services.rail_router import RailRouterService
 from app.services.stations import StationStore
@@ -39,6 +54,8 @@ FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "di
 station_store = StationStore()
 train_service = Train12306Service(station_store)
 rail_router = RailRouterService()
+airport_store = AirportStore()
+flight_lookup = FlightLookupService(airport_store)
 
 
 @asynccontextmanager
@@ -46,9 +63,12 @@ async def lifespan(app: FastAPI):
     await station_store.initialize()
     await train_service.initialize()
     await rail_router.initialize()
+    await airport_store.initialize()
+    await flight_lookup.initialize()
     try:
         yield
     finally:
+        await flight_lookup.close()
         await rail_router.close()
         await train_service.close()
         await station_store.close()
@@ -83,7 +103,58 @@ async def health():
         "stations_loaded": len(station_store.coords),
         "telecodes_loaded": len(station_store.name_to_telecode),
         "cached_coords": len(station_store.cache),
+        "airports_loaded": len(airport_store.airports),
+        "airlines_loaded": len(airport_store.airlines),
     }
+
+
+@app.get("/api/airports/search", response_model=list[AirportResult])
+async def search_airports(
+    q: str = Query(..., min_length=1, max_length=64),
+    limit: int = Query(default=15, ge=1, le=30),
+):
+    return airport_store.search_airports(q, limit=limit)
+
+
+@app.get("/api/flight/search", response_model=FlightSearchResponse)
+async def search_flight(
+    flight_no: str = Query(..., min_length=1, max_length=20),
+):
+    return await flight_lookup.search_flight(flight_no)
+
+
+@app.post("/api/route/flight", response_model=FlightRouteResponse)
+async def api_route_flight(req: FlightRouteRequest):
+    return route_flight(req.stops, profile=req.profile)
+
+
+@app.post("/api/route/flight-segment", response_model=FlightSegmentRouteResponse)
+async def api_route_flight_segment(req: FlightSegmentRouteRequest):
+    coords, dist_m, est_min, status, dateline = route_flight_segment(
+        req.points, profile=req.profile
+    )
+    warning = "航线跨越国际日期变更线（±180°），导出时将自动分段避免环绕地球。" if dateline else None
+    return FlightSegmentRouteResponse(
+        coordinates=coords,
+        distance_m=dist_m,
+        estimated_minutes=est_min,
+        profile=req.profile,
+        actual_profile=req.profile,
+        status=status,
+        crosses_antimeridian=dateline,
+        warning=warning,
+    )
+
+
+@app.post("/api/flight/parse-track", response_model=FlightTrackParseResponse)
+async def api_parse_flight_track(req: FlightTrackParseRequest):
+    try:
+        return parse_flight_track_file(req.filename, req.content, airport_store)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Failed to parse flight track file")
+        raise HTTPException(status_code=400, detail=f"航迹文件解析失败: {exc}") from exc
 
 
 @app.get("/api/stations/search", response_model=list[StationResult])

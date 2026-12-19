@@ -13,17 +13,23 @@ import {
   Map as MapIcon,
   TrainFront,
 } from 'lucide-react';
-import { Coord, SegmentState, StopInfo, TripLeg } from '../types';
+import { Coord, SegmentState, StopInfo, TransportType, TripLeg } from '../types';
 import { createChineseLabelsStyle } from '../utils/chineseLabelsStyle';
 import {
   buildCumulativePolyline,
   insertViaPointSorted,
+  normalizeLon,
+  polylineCrossesDateline,
   sampleAlongPolyline,
+  shiftCoordsLon,
+  unwrapPolylineCoords,
+  unwrapSegmentsContinuously,
 } from '../utils/geo';
 
 type BaseLayerId = 'satellite' | 'osm' | 'dark';
 
 interface MapViewProps {
+  activeTransport: TransportType;
   legs: TripLeg[];
   activeLegId: string | null;
   stops: StopInfo[];
@@ -72,6 +78,20 @@ function createStationIcon(kind: 'start' | 'end' | 'mid' | 'muted', label: strin
   });
 }
 
+function createAirportIcon(kind: 'start' | 'end' | 'mid' | 'muted', iata: string, label: string) {
+  const safeIata = (iata || '').replace(/[<>&"']/g, '');
+  const safeLabel = (label || '').replace(/[<>&"']/g, '');
+  return L.divIcon({
+    className: 'station-marker-wrapper',
+    html: `<div class="airport-marker ${kind}">
+      <span class="airport-badge">${safeIata || 'APT'}</span>
+      ${kind !== 'muted' && safeLabel ? `<span class="station-label">${safeLabel}</span>` : ''}
+    </div>`,
+    iconSize: [38, 20],
+    iconAnchor: [19, 10],
+  });
+}
+
 function createLegEndpointIcon(color: string) {
   return L.divIcon({
     className: 'station-marker-wrapper',
@@ -102,7 +122,29 @@ function createTrainIcon(bearingDeg: number) {
   });
 }
 
+function createPlaneIcon(bearingDeg: number) {
+  return L.divIcon({
+    className: 'train-sim-wrapper',
+    html: `<div class="train-sim-marker" style="transform: rotate(${bearingDeg.toFixed(1)}deg)">
+      <div class="train-sim-pulse plane"></div>
+      <svg class="plane-sim-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+        <path fill="#ffffff" d="M12 2c.7 0 1.3.6 1.3 1.4v5.8l7.4 4.4c.3.2.5.5.5.9v1.1c0 .5-.5.8-.9.6l-7-2.6v4.6l2.3 1.6c.2.2.4.4.4.7v.8c0 .4-.4.7-.8.5L12 20.6l-3.2 1.2c-.4.2-.8-.1-.8-.5v-.8c0-.3.2-.5.4-.7l2.3-1.6v-4.6l-7 2.6c-.4.2-.9-.1-.9-.6v-1.1c0-.4.2-.7.5-.9l7.4-4.4V3.4C10.7 2.6 11.3 2 12 2z"/>
+      </svg>
+    </div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+  });
+}
+
+function chooseAnchorLon(coords: Coord[]): number | undefined {
+  if (coords.length === 0) return undefined;
+  const hasEastAsia = coords.some((c) => c[1] >= 70 && c[1] <= 150);
+  if (hasEastAsia) return 115;
+  return coords[0][1];
+}
+
 export const MapView: React.FC<MapViewProps> = ({
+  activeTransport,
   legs,
   activeLegId,
   stops,
@@ -168,6 +210,26 @@ export const MapView: React.FC<MapViewProps> = ({
     [legs, activeLegId],
   );
   const activeLegVisible = activeLeg ? activeLeg.visible : false;
+  const activeIsFlight = activeLeg?.transport === 'flight';
+  const hasVisibleTrainLegs = useMemo(
+    () => legs.some((l) => l.visible && l.transport === 'train'),
+    [legs],
+  );
+
+  // Auto-hide railway overlay when entering flight mode with no visible trains
+  const prevTransportRef = useRef<TransportType>(activeTransport);
+  useEffect(() => {
+    if (prevTransportRef.current !== activeTransport) {
+      prevTransportRef.current = activeTransport;
+      if (activeTransport === 'flight' && !hasVisibleTrainLegs) {
+        setShowRailOverlay(false);
+        setSpeedMult(300);
+      } else if (activeTransport === 'train') {
+        setShowRailOverlay(true);
+        setSpeedMult(300);
+      }
+    }
+  }, [activeTransport, hasVisibleTrainLegs]);
 
   const activeSegments = useMemo(
     () =>
@@ -179,9 +241,25 @@ export const MapView: React.FC<MapViewProps> = ({
     [activeLegVisible, segments, boardingIndex, alightingIndex],
   );
 
+  const activeAnchorLon = useMemo(() => {
+    const first = activeSegments.find((s) => s.coordinates.length > 0)?.coordinates[0];
+    if (first) return first[1];
+    const firstStop = stops.find((s) => s.lat !== null && s.lon !== null);
+    return firstStop ? firstStop.lon ?? undefined : undefined;
+  }, [activeSegments, stops]);
+
+  const unwrappedActiveCoords = useMemo(
+    () =>
+      unwrapSegmentsContinuously(
+        activeSegments.map((s) => s.coordinates),
+        activeAnchorLon,
+      ),
+    [activeSegments, activeAnchorLon],
+  );
+
   const combinedPoly = useMemo(
-    () => buildCumulativePolyline(activeSegments.map((s) => s.coordinates)),
-    [activeSegments],
+    () => buildCumulativePolyline(unwrappedActiveCoords),
+    [unwrappedActiveCoords],
   );
 
   // Initialize Leaflet map once
@@ -193,7 +271,7 @@ export const MapView: React.FC<MapViewProps> = ({
       zoom: 5,
       zoomControl: false,
       preferCanvas: false,
-      worldCopyJump: true,
+      worldCopyJump: false,
     });
 
     L.control.zoom({ position: 'topleft' }).addTo(map);
@@ -245,7 +323,7 @@ export const MapView: React.FC<MapViewProps> = ({
     map.on('click', (e: L.LeafletMouseEvent) => {
       const idx = callbacksRef.current.pickingStopIndex;
       if (idx !== null) {
-        callbacksRef.current.onPickStopCoord(idx, [e.latlng.lat, e.latlng.lng]);
+        callbacksRef.current.onPickStopCoord(idx, [e.latlng.lat, normalizeLon(e.latlng.lng)]);
       }
     });
 
@@ -322,42 +400,59 @@ export const MapView: React.FC<MapViewProps> = ({
       const legSegs = leg.segments.filter(
         (s) => s.from_index >= leg.boardingIndex && s.to_index <= leg.alightingIndex,
       );
-      legSegs.forEach((seg) => {
-        if (seg.coordinates.length < 2) return;
-        L.polyline(seg.coordinates, {
-          color: '#020617',
-          weight: 5.5,
-          opacity: 0.65,
-          lineJoin: 'round',
-          lineCap: 'round',
-          interactive: false,
-        }).addTo(bgGroup);
+      const anchorLon = legSegs.find((s) => s.coordinates.length > 0)?.coordinates[0]?.[1];
+      const unwrappedSegs = unwrapSegmentsContinuously(
+        legSegs.map((s) => s.coordinates),
+        anchorLon,
+      );
 
-        L.polyline(seg.coordinates, {
-          color: leg.color,
-          weight: 3,
-          opacity: 0.88,
-          dashArray: seg.status === 'straight_fallback' ? '6 6' : undefined,
-          lineJoin: 'round',
-          lineCap: 'round',
-          interactive: false,
-        }).addTo(bgGroup);
+      legSegs.forEach((seg, segIdx) => {
+        const uwCoords = unwrappedSegs[segIdx];
+        if (!uwCoords || uwCoords.length < 2) return;
+        const crosses = polylineCrossesDateline(uwCoords);
+        const variants = crosses
+          ? [uwCoords, shiftCoordsLon(uwCoords, -360), shiftCoordsLon(uwCoords, 360)]
+          : [uwCoords];
 
-        const hit = L.polyline(seg.coordinates, {
-          color: leg.color,
-          weight: 12,
-          opacity: 0.0,
-          interactive: true,
-        }).addTo(bgGroup);
+        variants.forEach((polyCoords) => {
+          L.polyline(polyCoords, {
+            color: '#020617',
+            weight: 5.5,
+            opacity: 0.65,
+            lineJoin: 'round',
+            lineCap: 'round',
+            interactive: false,
+          }).addTo(bgGroup);
 
-        hit.bindTooltip(`${leg.title}（点击切换编辑此车次）`, {
-          sticky: true,
-          direction: 'top',
-          className: 'map-tooltip',
-        });
-        hit.on('click', (e: L.LeafletMouseEvent) => {
-          L.DomEvent.stopPropagation(e);
-          callbacksRef.current.onSelectLeg(leg.id);
+          L.polyline(polyCoords, {
+            color: leg.color,
+            weight: 3,
+            opacity: 0.88,
+            dashArray: seg.status === 'straight_fallback' ? '6 6' : undefined,
+            lineJoin: 'round',
+            lineCap: 'round',
+            interactive: false,
+          }).addTo(bgGroup);
+
+          const hit = L.polyline(polyCoords, {
+            color: leg.color,
+            weight: 12,
+            opacity: 0.0,
+            interactive: true,
+          }).addTo(bgGroup);
+
+          hit.bindTooltip(
+            `${leg.title}（点击切换编辑此${leg.transport === 'flight' ? '航班' : '车次'}）`,
+            {
+              sticky: true,
+              direction: 'top',
+              className: 'map-tooltip',
+            },
+          );
+          hit.on('click', (e: L.LeafletMouseEvent) => {
+            L.DomEvent.stopPropagation(e);
+            callbacksRef.current.onSelectLeg(leg.id);
+          });
         });
       });
 
@@ -365,7 +460,7 @@ export const MapView: React.FC<MapViewProps> = ({
       const endStop = leg.stops[leg.alightingIndex];
       [startStop, endStop].forEach((st) => {
         if (!st || st.lat === null || st.lon === null) return;
-        const m = L.marker([st.lat, st.lon], {
+        const m = L.marker([st.lat, normalizeLon(st.lon)], {
           icon: createLegEndpointIcon(leg.color),
           zIndexOffset: 200,
         }).addTo(bgGroup);
@@ -406,73 +501,86 @@ export const MapView: React.FC<MapViewProps> = ({
       }
     });
 
-    activeSegments.forEach((seg) => {
-      if (seg.coordinates.length < 2) return;
+    activeSegments.forEach((seg, segIdx) => {
+      const uwCoords = unwrappedActiveCoords[segIdx];
+      if (!uwCoords || uwCoords.length < 2) return;
+      const isFlight = activeLeg?.transport === 'flight';
       const coreColor =
-        seg.status === 'rail_snapped'
+        seg.status === 'rail_snapped' ||
+        seg.status === 'smooth_curve' ||
+        seg.status === 'great_circle' ||
+        seg.status === 'recorded'
           ? activeColor
           : seg.status === 'manual'
             ? '#fbbf24'
             : '#f87171';
       const dashArray = seg.status === 'straight_fallback' ? '8 8' : undefined;
+      const crosses = polylineCrossesDateline(uwCoords);
+      const variants = crosses
+        ? [uwCoords, shiftCoordsLon(uwCoords, -360), shiftCoordsLon(uwCoords, 360)]
+        : [uwCoords];
 
-      L.polyline(seg.coordinates, {
-        color: '#020617',
-        weight: seg.routing ? 9 : 8,
-        opacity: 0.78,
-        lineJoin: 'round',
-        lineCap: 'round',
-        interactive: false,
-      }).addTo(routeGroup);
+      variants.forEach((polyCoords) => {
+        L.polyline(polyCoords, {
+          color: '#020617',
+          weight: seg.routing ? 9 : 8,
+          opacity: 0.78,
+          lineJoin: 'round',
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(routeGroup);
 
-      L.polyline(seg.coordinates, {
-        color: seg.routing ? '#a855f7' : coreColor,
-        weight: 4,
-        opacity: 0.98,
-        dashArray,
-        lineJoin: 'round',
-        lineCap: 'round',
-        interactive: false,
-      }).addTo(routeGroup);
+        L.polyline(polyCoords, {
+          color: seg.routing ? '#a855f7' : coreColor,
+          weight: 4,
+          opacity: 0.98,
+          dashArray,
+          lineJoin: 'round',
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(routeGroup);
 
-      const hitLine = L.polyline(seg.coordinates, {
-        color: activeColor,
-        weight: 16,
-        opacity: 0.0,
-        interactive: true,
-      }).addTo(routeGroup);
+        const hitLine = L.polyline(polyCoords, {
+          color: activeColor,
+          weight: 16,
+          opacity: 0.0,
+          interactive: true,
+        }).addTo(routeGroup);
 
-      hitLine.bindTooltip(
-        `${seg.from_name} → ${seg.to_name}（点击添加途经点微调）`,
-        { sticky: true, direction: 'top', className: 'map-tooltip' },
-      );
-
-      hitLine.on('click', (e: L.LeafletMouseEvent) => {
-        L.DomEvent.stopPropagation(e);
-        if (callbacksRef.current.pickingStopIndex !== null) {
-          callbacksRef.current.onPickStopCoord(
-            callbacksRef.current.pickingStopIndex,
-            [e.latlng.lat, e.latlng.lng],
-          );
-          return;
-        }
-        const clicked: Coord = [e.latlng.lat, e.latlng.lng];
-        const nextVias = insertViaPointSorted(
-          clicked,
-          seg.viaPoints,
-          seg.coordinates,
+        hitLine.bindTooltip(
+          `${seg.from_name} → ${seg.to_name}（点击添加${isFlight ? '航路点' : '途经点'}微调）`,
+          { sticky: true, direction: 'top', className: 'map-tooltip' },
         );
-        callbacksRef.current.onInsertViaPoint(seg.id, nextVias);
+
+        hitLine.on('click', (e: L.LeafletMouseEvent) => {
+          L.DomEvent.stopPropagation(e);
+          const normClick: Coord = [e.latlng.lat, normalizeLon(e.latlng.lng)];
+          if (callbacksRef.current.pickingStopIndex !== null) {
+            callbacksRef.current.onPickStopCoord(
+              callbacksRef.current.pickingStopIndex,
+              normClick,
+            );
+            return;
+          }
+          const nextVias = insertViaPointSorted(
+            normClick,
+            seg.viaPoints,
+            seg.coordinates,
+          );
+          callbacksRef.current.onInsertViaPoint(seg.id, nextVias);
+        });
       });
 
+      const segRefLon = uwCoords[0][1];
       seg.viaPoints.forEach((via, viaIdx) => {
-        const vm = L.marker(via, {
+        const uwVia = unwrapPolylineCoords([via], segRefLon)[0];
+        const vm = L.marker(uwVia, {
           icon: createViaIcon(viaIdx),
           draggable: true,
           zIndexOffset: 600,
         }).addTo(markerGroup);
 
-        vm.bindTooltip(`途经点 #${viaIdx + 1} · 拖拽微调 / 右键删除`, {
+        vm.bindTooltip(`${isFlight ? '航路点' : '途经点'} #${viaIdx + 1} · 拖拽微调 / 右键删除`, {
           direction: 'top',
           offset: [0, -10],
           className: 'map-tooltip',
@@ -480,7 +588,7 @@ export const MapView: React.FC<MapViewProps> = ({
 
         vm.on('dragend', () => {
           const ll = vm.getLatLng();
-          callbacksRef.current.onMoveViaPoint(seg.id, viaIdx, [ll.lat, ll.lng]);
+          callbacksRef.current.onMoveViaPoint(seg.id, viaIdx, [ll.lat, normalizeLon(ll.lng)]);
         });
 
         vm.on('contextmenu', (e: L.LeafletMouseEvent) => {
@@ -491,11 +599,11 @@ export const MapView: React.FC<MapViewProps> = ({
         const popupEl = document.createElement('div');
         popupEl.className = 'marker-popup';
         const title = document.createElement('div');
-        title.textContent = `途经点 #${viaIdx + 1} (${seg.from_name} → ${seg.to_name})`;
+        title.textContent = `${isFlight ? '航路点' : '途经点'} #${viaIdx + 1} (${seg.from_name} → ${seg.to_name})`;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'popup-del-btn';
-        btn.textContent = '删除此途经点';
+        btn.textContent = isFlight ? '删除此航路点' : '删除此途经点';
         btn.onclick = () => {
           vm.closePopup();
           callbacksRef.current.onRemoveViaPoint(seg.id, viaIdx);
@@ -506,8 +614,12 @@ export const MapView: React.FC<MapViewProps> = ({
       });
     });
 
+    let prevStopLon = activeAnchorLon;
     stops.forEach((stop, idx) => {
       if (stop.lat === null || stop.lon === null) return;
+      const uwStop = unwrapPolylineCoords([[stop.lat, stop.lon]], prevStopLon)[0];
+      prevStopLon = uwStop[1];
+
       const inTrip = idx >= boardingIndex && idx <= alightingIndex;
       const kind =
         idx === boardingIndex
@@ -518,8 +630,13 @@ export const MapView: React.FC<MapViewProps> = ({
               ? 'mid'
               : 'muted';
 
-      const marker = L.marker([stop.lat, stop.lon], {
-        icon: createStationIcon(kind, stop.station_name),
+      const isFlight = activeLeg?.transport === 'flight';
+      const icon = isFlight
+        ? createAirportIcon(kind, stop.iata || '', stop.station_name)
+        : createStationIcon(kind, stop.station_name);
+
+      const marker = L.marker(uwStop, {
+        icon,
         draggable: true,
         zIndexOffset: kind === 'start' || kind === 'end' ? 500 : 300,
       }).addTo(markerGroup);
@@ -528,7 +645,8 @@ export const MapView: React.FC<MapViewProps> = ({
         stop.arrive_time !== '----' || stop.start_time !== '----'
           ? ` | ${stop.arrive_time} 到 · ${stop.start_time} 开`
           : '';
-      marker.bindTooltip(`${stop.station_name}${timeDesc}（可拖拽微调站位）`, {
+      const tipLabel = isFlight && stop.iata ? `${stop.iata} ${stop.station_name}` : stop.station_name;
+      marker.bindTooltip(`${tipLabel}${timeDesc}（可拖拽微调位置）`, {
         direction: 'top',
         offset: [0, -8],
         className: 'map-tooltip',
@@ -536,30 +654,54 @@ export const MapView: React.FC<MapViewProps> = ({
 
       marker.on('dragend', () => {
         const ll = marker.getLatLng();
-        callbacksRef.current.onMoveStop(idx, [ll.lat, ll.lng]);
+        callbacksRef.current.onMoveStop(idx, [ll.lat, normalizeLon(ll.lng)]);
       });
     });
-  }, [activeLeg, activeLegVisible, stops, segments, activeSegments, boardingIndex, alightingIndex]);
+  }, [
+    activeLeg,
+    activeLegVisible,
+    stops,
+    segments,
+    activeSegments,
+    unwrappedActiveCoords,
+    activeAnchorLon,
+    boardingIndex,
+    alightingIndex,
+  ]);
 
-  // Fit bounds when requested
+  // Fit bounds when requested (unwrapping across antimeridian safely)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || fitVersion === 0) return;
 
     const pts: Coord[] = [];
     if (fitScope === 'all') {
+      const rawAll: Coord[] = [];
       legs.forEach((leg) => {
         if (!leg.visible) return;
         leg.segments
           .filter((s) => s.from_index >= leg.boardingIndex && s.to_index <= leg.alightingIndex)
-          .forEach((s) => pts.push(...s.coordinates));
+          .forEach((s) => rawAll.push(...s.coordinates));
+      });
+      const anchor = chooseAnchorLon(rawAll);
+      legs.forEach((leg) => {
+        if (!leg.visible) return;
+        const lSegs = leg.segments.filter(
+          (s) => s.from_index >= leg.boardingIndex && s.to_index <= leg.alightingIndex,
+        );
+        const uw = unwrapSegmentsContinuously(
+          lSegs.map((s) => s.coordinates),
+          anchor,
+        );
+        uw.forEach((segPts) => pts.push(...segPts));
       });
     } else {
-      activeSegments.forEach((s) => pts.push(...s.coordinates));
+      unwrappedActiveCoords.forEach((segPts) => pts.push(...segPts));
       if (pts.length === 0) {
-        stops.forEach((s) => {
-          if (s.lat !== null && s.lon !== null) pts.push([s.lat, s.lon]);
-        });
+        const rawStops = stops
+          .filter((s) => s.lat !== null && s.lon !== null)
+          .map((s) => [s.lat!, s.lon!] as Coord);
+        pts.push(...unwrapPolylineCoords(rawStops, chooseAnchorLon(rawStops)));
       }
     }
 
@@ -574,12 +716,21 @@ export const MapView: React.FC<MapViewProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusSegmentId) return;
-    const seg = segments.find((s) => s.id === focusSegmentId);
-    if (seg && seg.coordinates.length >= 2) {
-      map.fitBounds(L.latLngBounds(seg.coordinates), { padding: [64, 64], maxZoom: 14 });
+    const segIdx = activeSegments.findIndex((s) => s.id === focusSegmentId);
+    const uw = segIdx >= 0 ? unwrappedActiveCoords[segIdx] : undefined;
+    if (uw && uw.length >= 2) {
+      map.fitBounds(L.latLngBounds(uw), { padding: [64, 64], maxZoom: 14 });
+    } else {
+      const seg = segments.find((s) => s.id === focusSegmentId);
+      if (seg && seg.coordinates.length >= 2) {
+        map.fitBounds(L.latLngBounds(unwrapPolylineCoords(seg.coordinates)), {
+          padding: [64, 64],
+          maxZoom: 14,
+        });
+      }
     }
     onFocusHandled();
-  }, [focusSegmentId, segments, onFocusHandled]);
+  }, [focusSegmentId, segments, activeSegments, unwrappedActiveCoords, onFocusHandled]);
 
   useEffect(() => {
     if (combinedPoly.totalM <= 0) {
@@ -592,7 +743,8 @@ export const MapView: React.FC<MapViewProps> = ({
     if (!playing || combinedPoly.totalM <= 0) return;
     let rafId = 0;
     let lastTs = performance.now();
-    const simMps = ((220 * 1000) / 3600) * speedMult;
+    const baseKmh = activeIsFlight ? 850 : 220;
+    const simMps = ((baseKmh * 1000) / 3600) * speedMult;
 
     const tick = (now: number) => {
       const dtSec = Math.min(0.1, (now - lastTs) / 1000);
@@ -609,7 +761,7 @@ export const MapView: React.FC<MapViewProps> = ({
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [playing, speedMult, combinedPoly.totalM]);
+  }, [playing, speedMult, combinedPoly.totalM, activeIsFlight]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -626,22 +778,25 @@ export const MapView: React.FC<MapViewProps> = ({
 
     const sample = sampleAlongPolyline(combinedPoly, progress);
     if (!sample) return;
+    const icon = activeIsFlight
+      ? createPlaneIcon(sample.bearingDeg)
+      : createTrainIcon(sample.bearingDeg);
 
     if (!simMarkerRef.current) {
       simMarkerRef.current = L.marker(sample.coord, {
-        icon: createTrainIcon(sample.bearingDeg),
+        icon,
         zIndexOffset: 900,
         interactive: false,
       }).addTo(map);
     } else {
       simMarkerRef.current.setLatLng(sample.coord);
-      simMarkerRef.current.setIcon(createTrainIcon(sample.bearingDeg));
+      simMarkerRef.current.setIcon(icon);
     }
 
     if (playing && !map.getBounds().pad(-0.15).contains(sample.coord)) {
       map.panTo(sample.coord, { animate: true, duration: 0.25 });
     }
-  }, [combinedPoly, progress, playing]);
+  }, [combinedPoly, progress, playing, activeIsFlight]);
 
   const simDistKm = ((combinedPoly.totalM * progress) / 1000).toFixed(1);
   const totalDistKm = (combinedPoly.totalM / 1000).toFixed(1);
@@ -769,10 +924,10 @@ export const MapView: React.FC<MapViewProps> = ({
                 if (progress >= 0.999) setProgress(0);
                 setPlaying((p) => !p);
               }}
-              aria-label={playing ? '暂停模拟运行' : '模拟运行'}
+              aria-label={playing ? '暂停模拟' : activeIsFlight ? '模拟飞行' : '模拟运行'}
             >
               {playing ? <Pause size={14} /> : <Play size={14} />}
-              <span>{playing ? '暂停' : '模拟运行'}</span>
+              <span>{playing ? '暂停' : activeIsFlight ? '模拟飞行' : '模拟运行'}</span>
             </button>
 
             <input
@@ -799,9 +954,20 @@ export const MapView: React.FC<MapViewProps> = ({
               onChange={(e) => setSpeedMult(Number(e.target.value))}
               className="speed-select"
             >
-              <option value={100}>100x</option>
-              <option value={300}>300x</option>
-              <option value={800}>800x</option>
+              {activeIsFlight ? (
+                <>
+                  <option value={100}>100x</option>
+                  <option value={300}>300x</option>
+                  <option value={1000}>1000x</option>
+                  <option value={3000}>3000x</option>
+                </>
+              ) : (
+                <>
+                  <option value={60}>60x</option>
+                  <option value={300}>300x</option>
+                  <option value={1000}>1000x</option>
+                </>
+              )}
             </select>
           </div>
         </div>

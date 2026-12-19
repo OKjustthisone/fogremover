@@ -1,7 +1,13 @@
 import {
+  AirportResult,
   Coord,
   ExportPreviewResponse,
   ExportRequest,
+  FlightProfile,
+  FlightRouteResponse,
+  FlightSearchResponse,
+  FlightSegmentRouteResponse,
+  FlightTrackParseResponse,
   RouteProfile,
   SegmentRouteResponse,
   StationResult,
@@ -171,4 +177,73 @@ export async function downloadTrackFile(req: ExportRequest): Promise<string> {
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   return filename;
+}
+
+// --- Aviation API ---
+
+export async function searchAirports(
+  q: string,
+  limit = 15,
+): Promise<AirportResult[]> {
+  const qs = new URLSearchParams({
+    q: q.trim(),
+    limit: String(limit),
+  });
+  const resp = await fetch(`/api/airports/search?${qs}`);
+  if (!resp.ok) throw new Error(await readErrorMessage(resp));
+  return resp.json();
+}
+
+export async function searchFlight(flightNo: string): Promise<FlightSearchResponse> {
+  const qs = new URLSearchParams({ flight_no: flightNo.trim() });
+  const resp = await fetch(`/api/flight/search?${qs}`);
+  if (!resp.ok) throw new Error(await readErrorMessage(resp));
+  return resp.json();
+}
+
+export async function routeFlight(
+  stops: Array<{
+    iata?: string;
+    icao?: string;
+    name: string;
+    city?: string;
+    country?: string;
+    lat: number;
+    lon: number;
+  }>,
+  profile: FlightProfile = 'great_circle_smooth',
+): Promise<FlightRouteResponse> {
+  const resp = await fetch('/api/route/flight', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ stops, profile }),
+  });
+  if (!resp.ok) throw new Error(await readErrorMessage(resp));
+  return resp.json();
+}
+
+export async function routeFlightSegment(
+  points: Coord[],
+  profile: FlightProfile = 'great_circle_smooth',
+): Promise<FlightSegmentRouteResponse> {
+  const resp = await fetch('/api/route/flight-segment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ points, profile }),
+  });
+  if (!resp.ok) throw new Error(await readErrorMessage(resp));
+  return resp.json();
+}
+
+export async function parseFlightTrackFile(
+  filename: string,
+  content: string,
+): Promise<FlightTrackParseResponse> {
+  const resp = await fetch('/api/flight/parse-track', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, content }),
+  });
+  if (!resp.ok) throw new Error(await readErrorMessage(resp));
+  return resp.json();
 }
